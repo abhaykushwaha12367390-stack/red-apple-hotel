@@ -69,8 +69,8 @@ function buildInitialSettings(): HotelSettingsInfo {
     checkInTime: '3:00 PM',
     checkOutTime: '12:00 PM',
     socialLinks: {
-      instagram: 'https://instagram.com',
-      facebook: 'https://facebook.com',
+      instagram: 'https://www.instagram.com/REDAPPLE8058/',
+      facebook: 'https://www.facebook.com/share/1ADo3NCahS/',
       twitter: 'https://x.com',
     },
   };
@@ -418,6 +418,19 @@ export function HotelStoreProvider({ children }: { children: ReactNode }) {
       normalizedEmail === 'reservations@redapplehotel.com' ||
       normalizedEmail === 'yogeshjee1987.com';
 
+    const storedIg = stored.socialLinks?.instagram?.trim() || '';
+    const isPlaceholderIg =
+      !storedIg ||
+      storedIg === 'https://instagram.com' ||
+      storedIg === 'https://www.instagram.com' ||
+      storedIg === 'https://instagram.com/';
+    const storedFb = stored.socialLinks?.facebook?.trim() || '';
+    const isPlaceholderFb =
+      !storedFb ||
+      storedFb === 'https://facebook.com' ||
+      storedFb === 'https://www.facebook.com' ||
+      storedFb === 'https://facebook.com/';
+
     return {
       ...defaults,
       ...stored,
@@ -426,6 +439,12 @@ export function HotelStoreProvider({ children }: { children: ReactNode }) {
       whatsapp: isPlaceholderWhatsapp ? defaults.whatsapp : stored.whatsapp,
       address: isPlaceholderAddress ? defaults.address : stored.address,
       email: isPlaceholderEmail ? defaults.email : stored.email,
+      socialLinks: {
+        ...defaults.socialLinks,
+        ...stored.socialLinks,
+        instagram: isPlaceholderIg ? defaults.socialLinks.instagram : storedIg,
+        facebook: isPlaceholderFb ? defaults.socialLinks.facebook : storedFb,
+      },
     };
   });
   const [enquiries, setEnquiries] = useState<EnquiryRecord[]>(() =>
