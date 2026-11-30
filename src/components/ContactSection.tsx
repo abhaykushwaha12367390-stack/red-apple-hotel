@@ -35,6 +35,7 @@ export function ContactSection({ onOpenBooking }: ContactSectionProps) {
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   const [formError, setFormError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [preparedEnquiry, setPreparedEnquiry] =
     useState<ContactEnquiryPayload | null>(null);
 
@@ -59,8 +60,9 @@ export function ContactSection({ onOpenBooking }: ContactSectionProps) {
         hotelInfo.address
       )}&t=&z=15&ie=UTF8&iwloc=&output=embed`;
 
-  const handleSubmit = (event: React.FormEvent) => {
+  const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (isSubmitting) return;
 
     if (fullName.trim().length < 2) {
       setFormError('Please enter your full name.');
@@ -89,32 +91,43 @@ export function ContactSection({ onOpenBooking }: ContactSectionProps) {
     }
 
     setFormError('');
+    setIsSubmitting(true);
 
-    const recorded = addEnquiry({
-      customerName: fullName.trim(),
-      phoneNumber: mobileNumber.trim(),
-      email: emailAddress.trim(),
-      subject: subject.trim(),
-      message: message.trim(),
-    });
+    try {
+      const res = await addEnquiry({
+        customerName: fullName.trim(),
+        phoneNumber: mobileNumber.trim(),
+        email: emailAddress.trim(),
+        subject: subject.trim(),
+        message: message.trim(),
+      });
 
-    // Structured payload ready for future backend API integration (e.g. POST /api/enquiries)
-    const payload: ContactEnquiryPayload = {
-      id: recorded.id,
-      fullName: fullName.trim(),
-      mobileNumber: mobileNumber.trim(),
-      emailAddress: emailAddress.trim(),
-      subject: subject.trim(),
-      message: message.trim(),
-      submittedAtIso: new Date().toISOString(),
-    };
+      if (!res.ok || !res.record) {
+        setFormError(
+          res.error || 'Unable to save your enquiry right now. Please try again.'
+        );
+        return;
+      }
 
-    setPreparedEnquiry(payload);
-    setFullName('');
-    setMobileNumber('');
-    setEmailAddress('');
-    setSubject('');
-    setMessage('');
+      const payload: ContactEnquiryPayload = {
+        id: res.record.id,
+        fullName: fullName.trim(),
+        mobileNumber: mobileNumber.trim(),
+        emailAddress: emailAddress.trim(),
+        subject: subject.trim(),
+        message: message.trim(),
+        submittedAtIso: new Date().toISOString(),
+      };
+
+      setPreparedEnquiry(payload);
+      setFullName('');
+      setMobileNumber('');
+      setEmailAddress('');
+      setSubject('');
+      setMessage('');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const contactCards = [
@@ -248,16 +261,16 @@ export function ContactSection({ onOpenBooking }: ContactSectionProps) {
                     <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-[#C9A96E]" />
                     <div>
                       <h4 className="font-display text-2xl font-medium text-white">
-                        Enquiry Ready for Dispatch
+                        Enquiry Received
                       </h4>
                       <p className="mt-1.5 text-sm leading-relaxed text-white/80">
                         Thank you,{' '}
                         <span className="font-medium text-white">
                           {preparedEnquiry.fullName}
                         </span>
-                        . Your enquiry has been validated locally (no automated
-                        backend mail service is connected yet). Send it
-                        directly using your preferred channel below:
+                        . Your enquiry has been saved for our concierge team.
+                        You can also message us directly below for instant
+                        assistance:
                       </p>
                     </div>
                   </div>
@@ -417,10 +430,11 @@ export function ContactSection({ onOpenBooking }: ContactSectionProps) {
                   <div className="pt-1">
                     <button
                       type="submit"
-                      className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-full bg-[#C9A96E] px-8 py-3 text-sm font-semibold tracking-[0.04em] text-[#0A0A0B] transition-all duration-200 hover:bg-[#E2CFA4] hover:-translate-y-0.5 cursor-pointer"
+                      disabled={isSubmitting}
+                      className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-full bg-[#C9A96E] px-8 py-3 text-sm font-semibold tracking-[0.04em] text-[#0A0A0B] transition-all duration-200 hover:bg-[#E2CFA4] hover:-translate-y-0.5 disabled:opacity-60 cursor-pointer"
                     >
                       <Send className="h-4 w-4" aria-hidden="true" />
-                      <span>Submit Enquiry</span>
+                      <span>{isSubmitting ? 'Sending...' : 'Submit Enquiry'}</span>
                     </button>
                   </div>
                 </form>

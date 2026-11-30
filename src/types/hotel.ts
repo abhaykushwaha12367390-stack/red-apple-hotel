@@ -88,7 +88,6 @@ export interface BookingRecord {
   hasPrivateIdAttachment?: boolean;
   whatsappNotificationStatus?: NotificationChannelStatus;
   emailNotificationStatus?: NotificationChannelStatus;
-  isDemoData?: boolean;
 }
 
 export type AdminGalleryCategory =
@@ -146,15 +145,37 @@ export interface EnquiryRecord {
   enquiryDate: string;
   status: EnquiryStatus;
   roomContext?: string;
-  isDemoData?: boolean;
 }
 
 export interface AdminSession {
   email: string;
   role: 'Hotel Owner';
   loggedInAt: string;
-  rememberMe: boolean;
-  authMode: 'local-demo';
+  authMode: 'firebase-google';
 }
 
 export type AdminPhotoUpload = RoomPhoto;
+
+export type ReviewStatus = 'Pending' | 'Approved' | 'Rejected';
+
+export interface RoomReview {
+  id: string;
+  roomId: string;
+  roomName: string;
+  guestName: string;
+  rating: number;
+  comment: string;
+  reviewDate: string;
+  status: ReviewStatus;
+  submissionFingerprint?: string;
+  createdAtMs?: number;
+}
+
+export interface RoomRatingSummary {
+  roomId?: string;
+  averageRating: number;
+  totalReviews: number;
+  approvedReviews: RoomReview[];
+  isSamplePreview?: boolean;
+}
+

@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -15,6 +16,7 @@ import {
 } from '@/src/data/hotelSectionsData';
 import {
   HOTEL_ADDRESS,
+  HOTEL_CONFIG,
   HOTEL_DESCRIPTION,
   HOTEL_EMAIL,
   HOTEL_MAPS_EMBED_URL,
@@ -25,12 +27,34 @@ import {
 import { hotelApiService } from '@/src/services/hotelApiService';
 import {
   auth,
+  checkFirestoreConnection,
+  deleteEnquiryFromFirestore,
+  deleteGalleryPhotoFromFirestore,
+  deleteReviewFromFirestore,
+  deleteRoomFromFirestore,
+  deleteServiceFromFirestore,
+  formatFriendlyFirestoreError,
   googleAuthProvider,
   saveBookingToFirestore,
   saveEnquiryToFirestore,
+  saveGalleryPhotoToFirestore,
+  saveHotelSettingsToFirestore,
+  saveReviewToFirestore,
+  saveRoomToFirestore,
+  saveServiceToFirestore,
+  seedInitialCatalogToFirestore,
+  subscribeToAllReviewsAsAdmin,
+  subscribeToApprovedReviews,
   subscribeToBookingsAsAdmin,
+  subscribeToEnquiriesAsAdmin,
+  subscribeToGallery,
+  subscribeToHotelSettings,
+  subscribeToRooms,
+  subscribeToServices,
   updateBookingStatusInFirestore,
   updateEnquiryStatusInFirestore,
+  updateReviewStatusInFirestore,
+  verifyOwnerAuthorization,
 } from '@/src/lib/firebase';
 import type {
   AdminGalleryPhoto,
@@ -44,8 +68,52 @@ import type {
   EnquiryStatus,
   HotelSettingsInfo,
   NotificationConfigStatus,
+  ReviewStatus,
   RoomAvailabilityStatus,
+  RoomRatingSummary,
+  RoomReview,
 } from '@/src/types/hotel';
+
+function extractBundledStem(src: string): string {
+  const withoutQuery = src.split('?')[0].split('#')[0];
+  const file = withoutQuery.split('/').pop() || '';
+  const withoutExt = file.replace(/\.(jpe?g|png|webp|gif|svg|avif|mp4)$/i, '');
+  const withoutHash = withoutExt.replace(/-[A-Za-z0-9_-]{8}$/, '');
+  return withoutHash.split('.')[0].toLowerCase();
+}
+
+const BUNDLED_ASSET_MAP: Map<string, string> = (() => {
+  const map = new Map<string, string>();
+  const register = (url: string) => {
+    if (!url || url.startsWith('data:') || url.startsWith('http')) return;
+    const stem = extractBundledStem(url);
+    if (stem && !map.has(stem)) {
+      map.set(stem, url);
+    }
+  };
+  for (const room of ROOMS_DATA) {
+    for (const p of room.photos) register(p.src);
+  }
+  for (const g of GALLERY_PHOTOS) {
+    register(g.src);
+  }
+  register(HOTEL_CONFIG.heroPosterSrc);
+  register(HOTEL_CONFIG.heroVideoSrc);
+  return map;
+})();
+
+function resolveBundledAssetSrc(src: string): string {
+  if (!src) return src;
+  if (src.startsWith('data:') || src.startsWith('http://') || src.startsWith('https://')) {
+    return src;
+  }
+  if (src.includes('/src/assets/images/') || src.includes('/assets/')) {
+    const stem = extractBundledStem(src);
+    const resolved = BUNDLED_ASSET_MAP.get(stem);
+    if (resolved) return resolved;
+  }
+  return src;
+}
 
 function buildInitialRooms(): AdminRoomCategory[] {
   return ROOMS_DATA.map((room, index) => ({
@@ -76,135 +144,135 @@ function buildInitialSettings(): HotelSettingsInfo {
   };
 }
 
-function buildInitialDemoBookings(): BookingRecord[] {
-  const offsetDay = (days: number) =>
-    new Date(Date.now() + days * 86400000).toISOString().split('T')[0];
+function normalizeHotelSettings(
+  stored: Partial<HotelSettingsInfo> | null | undefined
+): HotelSettingsInfo {
+  const defaults = buildInitialSettings();
+  if (!stored) return defaults;
 
-  return [
-    {
-      id: 'DEMO-BK-1001',
-      guestName: 'Sample Guest A',
-      mobileNumber: '+00 000 000 0101',
-      emailAddress: 'sample.guest.a@example.com',
-      roomId: 'deluxe-room',
-      roomName: 'Deluxe Room',
-      checkIn: offsetDay(2),
-      checkOut: offsetDay(5),
-      nights: 3,
-      estimatedAmount: 660,
-      currencySymbol: '$',
-      adults: 2,
-      children: 0,
-      guestsCount: 2,
-      bookingDate: offsetDay(-1),
-      status: 'Pending',
-      specialRequests: 'High floor courtyard view requested (Demo entry)',
-      arrivalWindow: 'Standard (3:00 PM – 6:00 PM)',
-      idDocumentType: 'Passport',
-      idDocumentMasked: '••••4821',
-      hasPrivateIdAttachment: false,
-      isDemoData: true,
+  const isPlaceholderName =
+    !stored.hotelName?.trim() ||
+    stored.hotelName.trim().toUpperCase() === 'YOUR HOTEL NAME';
+  const isPlaceholderPhone =
+    !stored.phone?.trim() ||
+    stored.phone.trim() === '+00 000 000 0000' ||
+    /^0+$/.test(stored.phone.replace(/[^\d]/g, ''));
+  const isPlaceholderWhatsapp =
+    !stored.whatsapp?.trim() ||
+    /^0+$/.test(stored.whatsapp.replace(/[^\d]/g, ''));
+  const trimmedAddress = stored.address?.trim() || '';
+  const isPlaceholderAddress =
+    !trimmedAddress ||
+    trimmedAddress.startsWith('Your Hotel Street Address') ||
+    trimmedAddress ===
+      'FLOOR. T.A. 102, Tughlakabad Extension Opposite of Khana Khazana' ||
+    trimmedAddress ===
+      'Reception 4thFLOOR use lift. T.A. 102, Tughlakabad Extension Opposite of Khana Khazana';
+  const normalizedEmail = stored.email?.trim().toLowerCase() || '';
+  const isPlaceholderEmail =
+    !normalizedEmail ||
+    normalizedEmail === 'reservations@yourhotelname.com' ||
+    normalizedEmail === 'reservations@redapplehotel.com' ||
+    normalizedEmail === 'yogeshjee1987.com';
+
+  const storedIg = stored.socialLinks?.instagram?.trim() || '';
+  const isPlaceholderIg =
+    !storedIg ||
+    storedIg === 'https://instagram.com' ||
+    storedIg === 'https://www.instagram.com' ||
+    storedIg === 'https://instagram.com/';
+  const storedFb = stored.socialLinks?.facebook?.trim() || '';
+  const isPlaceholderFb =
+    !storedFb ||
+    storedFb === 'https://facebook.com' ||
+    storedFb === 'https://www.facebook.com' ||
+    storedFb === 'https://facebook.com/';
+
+  return {
+    ...defaults,
+    ...stored,
+    hotelName: isPlaceholderName
+      ? defaults.hotelName
+      : stored.hotelName || defaults.hotelName,
+    hotelLogoUrl: stored.hotelLogoUrl ?? defaults.hotelLogoUrl,
+    description: stored.description?.trim()
+      ? stored.description
+      : defaults.description,
+    phone: isPlaceholderPhone
+      ? defaults.phone
+      : stored.phone || defaults.phone,
+    whatsapp: isPlaceholderWhatsapp
+      ? defaults.whatsapp
+      : stored.whatsapp || defaults.whatsapp,
+    address: isPlaceholderAddress
+      ? defaults.address
+      : stored.address || defaults.address,
+    email: isPlaceholderEmail
+      ? defaults.email
+      : stored.email || defaults.email,
+    googleMapsUrl: stored.googleMapsUrl ?? defaults.googleMapsUrl,
+    checkInTime: stored.checkInTime?.trim()
+      ? stored.checkInTime
+      : defaults.checkInTime,
+    checkOutTime: stored.checkOutTime?.trim()
+      ? stored.checkOutTime
+      : defaults.checkOutTime,
+    socialLinks: {
+      ...defaults.socialLinks,
+      ...stored.socialLinks,
+      instagram: isPlaceholderIg ? defaults.socialLinks.instagram : storedIg,
+      facebook: isPlaceholderFb ? defaults.socialLinks.facebook : storedFb,
+      twitter: stored.socialLinks?.twitter?.trim()
+        ? stored.socialLinks.twitter
+        : defaults.socialLinks.twitter,
     },
-    {
-      id: 'DEMO-BK-1002',
-      guestName: 'Sample Guest B',
-      mobileNumber: '+00 000 000 0102',
-      emailAddress: 'sample.guest.b@example.com',
-      roomId: 'executive-room',
-      roomName: 'Executive Room',
-      checkIn: offsetDay(0),
-      checkOut: offsetDay(3),
-      nights: 3,
-      estimatedAmount: 960,
-      currencySymbol: '$',
-      adults: 1,
-      children: 0,
-      guestsCount: 1,
-      bookingDate: offsetDay(-3),
-      status: 'Confirmed',
-      specialRequests: 'Early workspace access (Demo entry)',
-      arrivalWindow: 'Early (12:00 PM – 3:00 PM)',
-      idDocumentType: 'National ID Card',
-      idDocumentMasked: '••••9034',
-      hasPrivateIdAttachment: true,
-      isDemoData: true,
-    },
-    {
-      id: 'DEMO-BK-1003',
-      guestName: 'Sample Guest C',
-      mobileNumber: '+00 000 000 0103',
-      emailAddress: 'sample.guest.c@example.com',
-      roomId: 'family-room',
-      roomName: 'Family Room',
-      checkIn: offsetDay(7),
-      checkOut: offsetDay(10),
-      nights: 3,
-      estimatedAmount: 1050,
-      currencySymbol: '$',
-      adults: 2,
-      children: 2,
-      guestsCount: 4,
-      bookingDate: offsetDay(-2),
-      status: 'Pending',
-      specialRequests: 'Extra child pillow set (Demo entry)',
-      arrivalWindow: 'Evening (6:00 PM – 10:00 PM)',
-      idDocumentType: 'Provide at Hotel Check-In',
-      idDocumentMasked: 'Will be verified at check-in',
-      hasPrivateIdAttachment: false,
-      isDemoData: true,
-    },
-    {
-      id: 'DEMO-BK-1004',
-      guestName: 'Sample Guest D',
-      mobileNumber: '+00 000 000 0104',
-      roomId: 'standard-room',
-      roomName: 'Standard Room',
-      checkIn: offsetDay(-5),
-      checkOut: offsetDay(-2),
-      nights: 3,
-      estimatedAmount: 480,
-      currencySymbol: '$',
-      adults: 2,
-      children: 0,
-      guestsCount: 2,
-      bookingDate: offsetDay(-8),
-      status: 'Completed',
-      arrivalWindow: 'Standard (3:00 PM – 6:00 PM)',
-      idDocumentType: 'Passport',
-      idDocumentMasked: '••••1190',
-      isDemoData: true,
-    },
-  ];
+  };
 }
 
-function buildInitialDemoEnquiries(): EnquiryRecord[] {
-  const today = new Date().toISOString().split('T')[0];
-  return [
-    {
-      id: 'DEMO-ENQ-201',
-      customerName: 'Sample Visitor 1',
-      phoneNumber: '+00 000 000 0201',
-      email: 'visitor1@example.com',
-      subject: 'Group stay availability (Demo)',
-      message:
-        'Enquiring about three adjoining Deluxe Rooms for an upcoming weekend stay.',
-      enquiryDate: today,
-      status: 'Unread',
-      isDemoData: true,
-    },
-    {
-      id: 'DEMO-ENQ-202',
-      customerName: 'Sample Visitor 2',
-      phoneNumber: '+00 000 000 0202',
-      email: 'visitor2@example.com',
-      subject: 'Airport transfer & late check-in (Demo)',
-      message:
-        'Could you confirm airport pickup options for a 10:30 PM arrival?',
-      enquiryDate: today,
-      status: 'Read',
-      isDemoData: true,
-    },
-  ];
+function normalizeRoomsList(
+  list: AdminRoomCategory[]
+): AdminRoomCategory[] {
+  const defaults = buildInitialRooms();
+  return list.map((room) => {
+    const defaultRoom = defaults.find((d) => d.id === room.id);
+    const resolvedPhotos = (room.photos || [])
+      .filter((photo) => !photo.src.includes('dlx_room_bed_1794603126021'))
+      .map((photo) => ({
+        ...photo,
+        src: resolveBundledAssetSrc(photo.src),
+      }));
+
+    if (!defaultRoom) {
+      return {
+        ...room,
+        photos: resolvedPhotos,
+      };
+    }
+
+    const usesLegacyUsdPricing =
+      room.currencySymbol === '$' ||
+      [220, 310, 420, 490, 580, 950].includes(room.pricePerNight);
+
+    return {
+      ...room,
+      currencySymbol: usesLegacyUsdPricing
+        ? defaultRoom.currencySymbol
+        : room.currencySymbol,
+      pricePerNight: usesLegacyUsdPricing
+        ? defaultRoom.pricePerNight
+        : room.pricePerNight,
+      photos: resolvedPhotos.length > 0 ? resolvedPhotos : defaultRoom.photos,
+    };
+  });
+}
+
+function normalizeGalleryList(
+  list: AdminGalleryPhoto[]
+): AdminGalleryPhoto[] {
+  return list.map((photo) => ({
+    ...photo,
+    src: resolveBundledAssetSrc(photo.src),
+  }));
 }
 
 function calculateStayNights(checkIn: string, checkOut: string): number {
@@ -213,7 +281,7 @@ function calculateStayNights(checkIn: string, checkOut: string): number {
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
     return 1;
   }
-  return Math.max(1, Math.round((end - start) / 86400000));
+  return Math.max(1, Math.min(365, Math.round((end - start) / 86400000)));
 }
 
 export interface AddBookingInput {
@@ -251,22 +319,84 @@ export interface AddEnquiryInput {
   roomContext?: string;
 }
 
-export interface ConfirmBookingResult {
+export interface SubmitRoomReviewInput {
+  roomId: string;
+  roomName: string;
+  guestName: string;
+  rating: number;
+  comment?: string;
+}
+
+export interface StoreActionResult {
   ok: boolean;
+  error?: string;
   reason?: string;
+}
+
+const REVIEW_GUARD_STORAGE_KEY = 'red_apple_review_guard_v1';
+const REVIEW_COOLDOWN_MS = 45_000;
+const REVIEW_PER_ROOM_WINDOW_MS = 86_400_000;
+
+function hashShortString(input: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+interface ReviewGuardState {
+  lastSubmittedAt: number;
+  roomSubmissions: Record<string, number>;
+}
+
+function readReviewGuard(): ReviewGuardState {
+  try {
+    const raw = window.localStorage.getItem(REVIEW_GUARD_STORAGE_KEY);
+    if (!raw) return { lastSubmittedAt: 0, roomSubmissions: {} };
+    const parsed = JSON.parse(raw) as Partial<ReviewGuardState>;
+    return {
+      lastSubmittedAt:
+        typeof parsed.lastSubmittedAt === 'number' ? parsed.lastSubmittedAt : 0,
+      roomSubmissions:
+        parsed.roomSubmissions && typeof parsed.roomSubmissions === 'object'
+          ? parsed.roomSubmissions
+          : {},
+    };
+  } catch {
+    return { lastSubmittedAt: 0, roomSubmissions: {} };
+  }
+}
+
+function writeReviewGuard(state: ReviewGuardState): void {
+  try {
+    window.localStorage.setItem(
+      REVIEW_GUARD_STORAGE_KEY,
+      JSON.stringify(state)
+    );
+  } catch {
+    // Ignore storage quota / private mode restrictions
+  }
 }
 
 interface HotelStoreContextValue {
   // Auth
   adminSession: AdminSession | null;
+  authLoading: boolean;
+  authError: string | null;
   firebaseAdminEmail: string | null;
-  loginAdmin: (
-    email: string,
-    password: string,
-    rememberMe: boolean
-  ) => Promise<{ success: boolean; error?: string }>;
+  isFirebaseAdminConnected: boolean;
+  firestoreConnected: boolean | null;
   signInAdminWithGoogle: () => Promise<{ success: boolean; error?: string }>;
   logoutAdmin: () => void;
+
+  // Loading & Error States
+  catalogLoading: boolean;
+  adminSyncLoading: boolean;
+  syncError: string | null;
+  clearSyncError: () => void;
+  syncCatalogNow: () => Promise<StoreActionResult>;
 
   // Synchronized Data
   rooms: AdminRoomCategory[];
@@ -286,170 +416,96 @@ interface HotelStoreContextValue {
     bookingId: string
   ) => Promise<BookingNotificationSummary | null>;
 
-  // Room CRUD
+  // Room CRUD (Firestore-synced)
   saveRoom: (
     room: AdminRoomCategory,
     isNew: boolean
-  ) => { ok: boolean; error?: string };
-  deleteRoom: (roomId: string) => void;
-  toggleRoomActive: (roomId: string) => void;
+  ) => Promise<StoreActionResult>;
+  deleteRoom: (roomId: string) => Promise<StoreActionResult>;
+  toggleRoomActive: (roomId: string) => Promise<StoreActionResult>;
   setRoomAvailability: (
     roomId: string,
     status: RoomAvailabilityStatus
-  ) => void;
+  ) => Promise<StoreActionResult>;
 
-  // Booking Actions
+  // Booking Actions (Firestore-synced)
   addBooking: (input: AddBookingInput) => Promise<AddBookingResult>;
   updateBookingStatus: (
     bookingId: string,
     nextStatus: BookingStatus
-  ) => ConfirmBookingResult;
+  ) => Promise<StoreActionResult>;
 
-  // Gallery Actions
-  addGalleryPhoto: (photo: Omit<AdminGalleryPhoto, 'id'>) => void;
-  updateGalleryPhoto: (photo: AdminGalleryPhoto) => void;
-  deleteGalleryPhoto: (photoId: string) => void;
+  // Gallery Actions (Firestore-synced)
+  addGalleryPhoto: (
+    photo: Omit<AdminGalleryPhoto, 'id'>
+  ) => Promise<StoreActionResult>;
+  updateGalleryPhoto: (photo: AdminGalleryPhoto) => Promise<StoreActionResult>;
+  deleteGalleryPhoto: (photoId: string) => Promise<StoreActionResult>;
 
-  // Services Actions
-  saveService: (service: AdminServiceItem, isNew: boolean) => void;
-  deleteService: (serviceId: string) => void;
-  toggleServiceEnabled: (serviceId: string) => void;
+  // Services Actions (Firestore-synced)
+  saveService: (
+    service: AdminServiceItem,
+    isNew: boolean
+  ) => Promise<StoreActionResult>;
+  deleteService: (serviceId: string) => Promise<StoreActionResult>;
+  toggleServiceEnabled: (serviceId: string) => Promise<StoreActionResult>;
 
-  // Hotel Information Settings
-  updateHotelInfo: (nextInfo: HotelSettingsInfo) => void;
+  // Hotel Information Settings (Firestore-synced)
+  updateHotelInfo: (nextInfo: HotelSettingsInfo) => Promise<StoreActionResult>;
 
-  // Enquiries Actions
-  addEnquiry: (input: AddEnquiryInput) => EnquiryRecord;
-  updateEnquiryStatus: (enquiryId: string, status: EnquiryStatus) => void;
-  deleteEnquiry: (enquiryId: string) => void;
+  // Enquiries Actions (Firestore-synced)
+  addEnquiry: (
+    input: AddEnquiryInput
+  ) => Promise<{ ok: boolean; record?: EnquiryRecord; error?: string }>;
+  updateEnquiryStatus: (
+    enquiryId: string,
+    status: EnquiryStatus
+  ) => Promise<StoreActionResult>;
+  deleteEnquiry: (enquiryId: string) => Promise<StoreActionResult>;
 
-  // Reset Demo Store
-  resetDemoStore: () => void;
+  // Customer Ratings & Reviews (Firestore-synced)
+  reviews: RoomReview[];
+  roomRatingsMap: Record<string, RoomRatingSummary>;
+  submitRoomReview: (input: SubmitRoomReviewInput) => Promise<StoreActionResult>;
+  updateReviewStatus: (
+    reviewId: string,
+    status: ReviewStatus
+  ) => Promise<StoreActionResult>;
+  deleteReview: (reviewId: string) => Promise<StoreActionResult>;
 }
 
 const HotelStoreContext = createContext<HotelStoreContextValue | null>(null);
 
 export function HotelStoreProvider({ children }: { children: ReactNode }) {
-  const [adminSession, setAdminSession] = useState<AdminSession | null>(() =>
-    hotelApiService.getStoredSession()
-  );
+  const [adminSession, setAdminSession] = useState<AdminSession | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [firebaseAdminEmail, setFirebaseAdminEmail] = useState<string | null>(
     null
   );
-
-  const [rooms, setRooms] = useState<AdminRoomCategory[]>(() => {
-    const defaults = buildInitialRooms();
-    const stored = hotelApiService.loadState('rooms', defaults);
-    return stored.map((room) => {
-      const defaultRoom = defaults.find((d) => d.id === room.id);
-      if (!defaultRoom) return room;
-
-      const isBundledAsset = (src: string) =>
-        src.includes('/src/assets/images/') || src.includes('/assets/');
-
-      const cleanedPhotos = room.photos
-        .filter((photo) => !photo.src.includes('dlx_room_bed_1794603126021'))
-        .map((photo, index) => {
-          if (
-            isBundledAsset(photo.src) &&
-            !defaultRoom.photos.some((dp) => dp.src === photo.src)
-          ) {
-            return defaultRoom.photos[index] ?? photo;
-          }
-          return photo;
-        });
-
-      const usesLegacyUsdPricing =
-        room.currencySymbol === '$' ||
-        [220, 310, 420, 490, 580, 950].includes(room.pricePerNight);
-
-      return {
-        ...room,
-        currencySymbol: usesLegacyUsdPricing ? defaultRoom.currencySymbol : room.currencySymbol,
-        pricePerNight: usesLegacyUsdPricing ? defaultRoom.pricePerNight : room.pricePerNight,
-        photos: cleanedPhotos.length > 0 ? cleanedPhotos : defaultRoom.photos,
-      };
-    });
-  });
-  const [bookings, setBookings] = useState<BookingRecord[]>(() =>
-    hotelApiService.loadState('bookings', buildInitialDemoBookings())
+  const [firestoreConnected, setFirestoreConnected] = useState<boolean | null>(
+    null
   );
-  const [galleryPhotos, setGalleryPhotos] = useState<AdminGalleryPhoto[]>(() => {
-    const stored = hotelApiService.loadState('gallery', GALLERY_PHOTOS);
-    return stored.map((photo) => {
-      const defaultPhoto = GALLERY_PHOTOS.find((g) => g.id === photo.id);
-      const isBundledAsset =
-        photo.src.includes('/src/assets/images/') ||
-        photo.src.includes('/assets/');
-      if (defaultPhoto && isBundledAsset && photo.src !== defaultPhoto.src) {
-        return { ...photo, src: defaultPhoto.src };
-      }
-      return photo;
-    });
-  });
-  const [services, setServices] = useState<AdminServiceItem[]>(() =>
-    hotelApiService.loadState('services', HOTEL_SERVICES_DATA)
-  );
-  const [hotelInfo, setHotelInfo] = useState<HotelSettingsInfo>(() => {
-    const defaults = buildInitialSettings();
-    const stored = hotelApiService.loadState('settings', defaults);
-    const isPlaceholderName =
-      !stored.hotelName?.trim() ||
-      stored.hotelName.trim().toUpperCase() === 'YOUR HOTEL NAME';
-    const isPlaceholderPhone =
-      !stored.phone?.trim() ||
-      stored.phone.trim() === '+00 000 000 0000' ||
-      /^0+$/.test(stored.phone.replace(/[^\d]/g, ''));
-    const isPlaceholderWhatsapp =
-      !stored.whatsapp?.trim() ||
-      /^0+$/.test(stored.whatsapp.replace(/[^\d]/g, ''));
-    const trimmedAddress = stored.address?.trim() || '';
-    const isPlaceholderAddress =
-      !trimmedAddress ||
-      trimmedAddress.startsWith('Your Hotel Street Address') ||
-      trimmedAddress ===
-        'FLOOR. T.A. 102, Tughlakabad Extension Opposite of Khana Khazana' ||
-      trimmedAddress ===
-        'Reception 4thFLOOR use lift. T.A. 102, Tughlakabad Extension Opposite of Khana Khazana';
-    const normalizedEmail = stored.email?.trim().toLowerCase() || '';
-    const isPlaceholderEmail =
-      !normalizedEmail ||
-      normalizedEmail === 'reservations@yourhotelname.com' ||
-      normalizedEmail === 'reservations@redapplehotel.com' ||
-      normalizedEmail === 'yogeshjee1987.com';
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [adminSyncLoading, setAdminSyncLoading] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
 
-    const storedIg = stored.socialLinks?.instagram?.trim() || '';
-    const isPlaceholderIg =
-      !storedIg ||
-      storedIg === 'https://instagram.com' ||
-      storedIg === 'https://www.instagram.com' ||
-      storedIg === 'https://instagram.com/';
-    const storedFb = stored.socialLinks?.facebook?.trim() || '';
-    const isPlaceholderFb =
-      !storedFb ||
-      storedFb === 'https://facebook.com' ||
-      storedFb === 'https://www.facebook.com' ||
-      storedFb === 'https://facebook.com/';
-
-    return {
-      ...defaults,
-      ...stored,
-      hotelName: isPlaceholderName ? defaults.hotelName : stored.hotelName,
-      phone: isPlaceholderPhone ? defaults.phone : stored.phone,
-      whatsapp: isPlaceholderWhatsapp ? defaults.whatsapp : stored.whatsapp,
-      address: isPlaceholderAddress ? defaults.address : stored.address,
-      email: isPlaceholderEmail ? defaults.email : stored.email,
-      socialLinks: {
-        ...defaults.socialLinks,
-        ...stored.socialLinks,
-        instagram: isPlaceholderIg ? defaults.socialLinks.instagram : storedIg,
-        facebook: isPlaceholderFb ? defaults.socialLinks.facebook : storedFb,
-      },
-    };
-  });
-  const [enquiries, setEnquiries] = useState<EnquiryRecord[]>(() =>
-    hotelApiService.loadState('enquiries', buildInitialDemoEnquiries())
+  const [rooms, setRooms] = useState<AdminRoomCategory[]>(() =>
+    normalizeRoomsList(buildInitialRooms())
   );
+  const [bookings, setBookings] = useState<BookingRecord[]>([]);
+  const [galleryPhotos, setGalleryPhotos] = useState<AdminGalleryPhoto[]>(() =>
+    normalizeGalleryList(GALLERY_PHOTOS)
+  );
+  const [services, setServices] = useState<AdminServiceItem[]>(
+    HOTEL_SERVICES_DATA
+  );
+  const [hotelInfo, setHotelInfo] = useState<HotelSettingsInfo>(
+    buildInitialSettings
+  );
+  const [enquiries, setEnquiries] = useState<EnquiryRecord[]>([]);
+  const [approvedReviews, setApprovedReviews] = useState<RoomReview[]>([]);
+  const [reviews, setReviews] = useState<RoomReview[]>([]);
 
   const [notificationConfig, setNotificationConfig] =
     useState<NotificationConfigStatus | null>(null);
@@ -457,24 +513,35 @@ export function HotelStoreProvider({ children }: { children: ReactNode }) {
     BookingNotificationSummary[]
   >([]);
 
+  const roomsRef = useRef(rooms);
+  roomsRef.current = rooms;
+  const galleryRef = useRef(galleryPhotos);
+  galleryRef.current = galleryPhotos;
+  const servicesRef = useRef(services);
+  servicesRef.current = services;
+  const hotelInfoRef = useRef(hotelInfo);
+  hotelInfoRef.current = hotelInfo;
+  const seededOnceRef = useRef(false);
+
+  // Purge any stale legacy browser demo keys and verify live Cloud Firestore connectivity on mount
   useEffect(() => {
-    hotelApiService.saveState('rooms', rooms);
-  }, [rooms]);
-  useEffect(() => {
-    hotelApiService.saveState('bookings', bookings);
-  }, [bookings]);
-  useEffect(() => {
-    hotelApiService.saveState('gallery', galleryPhotos);
-  }, [galleryPhotos]);
-  useEffect(() => {
-    hotelApiService.saveState('services', services);
-  }, [services]);
-  useEffect(() => {
-    hotelApiService.saveState('settings', hotelInfo);
-  }, [hotelInfo]);
-  useEffect(() => {
-    hotelApiService.saveState('enquiries', enquiries);
-  }, [enquiries]);
+    hotelApiService.clearLegacyDemoStorage();
+    let mounted = true;
+    void checkFirestoreConnection().then((status) => {
+      if (!mounted) return;
+      setFirestoreConnected(status.connected);
+      if (!status.connected && status.error) {
+        setSyncError((prev) => prev || status.error || null);
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const clearSyncError = useCallback(() => {
+    setSyncError(null);
+  }, []);
 
   const refreshNotifications = useCallback(async () => {
     const [cfg, logs] = await Promise.all([
@@ -489,96 +556,322 @@ export function HotelStoreProvider({ children }: { children: ReactNode }) {
     void refreshNotifications();
   }, [refreshNotifications]);
 
-  // Listen for Firebase Google Admin Auth & stream Firestore bookings when authenticated
+  // Real-time public Firestore listeners for rooms, gallery, services & hotel settings
   useEffect(() => {
+    const initialDone = {
+      rooms: false,
+      gallery: false,
+      services: false,
+      settings: false,
+    };
+    const markDone = (key: keyof typeof initialDone) => {
+      initialDone[key] = true;
+      if (
+        initialDone.rooms &&
+        initialDone.gallery &&
+        initialDone.services &&
+        initialDone.settings
+      ) {
+        setCatalogLoading(false);
+      }
+    };
+
+    const unsubRooms = subscribeToRooms(
+      (remoteRooms, hasDocs) => {
+        setFirestoreConnected(true);
+        if (hasDocs && remoteRooms.length > 0) {
+          setRooms(normalizeRoomsList(remoteRooms));
+        }
+        markDone('rooms');
+      },
+      (err) => {
+        setSyncError(formatFriendlyFirestoreError(err));
+        markDone('rooms');
+      }
+    );
+
+    const unsubGallery = subscribeToGallery(
+      (remoteGallery, hasDocs) => {
+        if (hasDocs) {
+          setGalleryPhotos(normalizeGalleryList(remoteGallery));
+        }
+        markDone('gallery');
+      },
+      (err) => {
+        setSyncError(formatFriendlyFirestoreError(err));
+        markDone('gallery');
+      }
+    );
+
+    const unsubServices = subscribeToServices(
+      (remoteServices, hasDocs) => {
+        if (hasDocs) {
+          setServices(remoteServices);
+        }
+        markDone('services');
+      },
+      (err) => {
+        setSyncError(formatFriendlyFirestoreError(err));
+        markDone('services');
+      }
+    );
+
+    const unsubSettings = subscribeToHotelSettings(
+      (remoteSettings) => {
+        if (remoteSettings) {
+          const { catalogInitialized: _init, ...cleanSettings } =
+            remoteSettings;
+          setHotelInfo(normalizeHotelSettings(cleanSettings));
+        }
+        markDone('settings');
+      },
+      (err) => {
+        setSyncError(formatFriendlyFirestoreError(err));
+        markDone('settings');
+      }
+    );
+
+    const unsubApprovedReviews = subscribeToApprovedReviews(
+      (remoteReviews) => {
+        setApprovedReviews(remoteReviews);
+      },
+      (err) => {
+        console.warn('Public reviews listener error:', err);
+      }
+    );
+
+    return () => {
+      unsubRooms();
+      unsubGallery();
+      unsubServices();
+      unsubSettings();
+      unsubApprovedReviews();
+    };
+  }, []);
+
+  // Enforce verified Firebase Google Owner Authentication & stream Cloud Firestore admin data
+  useEffect(() => {
+    let active = true;
     let unsubscribeBookings: (() => void) | null = null;
-    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+    let unsubscribeEnquiries: (() => void) | null = null;
+    let unsubscribeAdminReviews: (() => void) | null = null;
+
+    const cleanupAdminListeners = () => {
       if (unsubscribeBookings) {
         unsubscribeBookings();
         unsubscribeBookings = null;
       }
+      if (unsubscribeEnquiries) {
+        unsubscribeEnquiries();
+        unsubscribeEnquiries = null;
+      }
+      if (unsubscribeAdminReviews) {
+        unsubscribeAdminReviews();
+        unsubscribeAdminReviews = null;
+      }
+    };
 
-      if (user && user.email) {
-        setFirebaseAdminEmail(user.email);
+    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+      cleanupAdminListeners();
+
+      if (!user) {
+        if (!active) return;
+        setAdminSession(null);
+        setFirebaseAdminEmail(null);
+        setBookings([]);
+        setEnquiries([]);
+        setReviews([]);
+        setAdminSyncLoading(false);
+        setAuthLoading(false);
+        return;
+      }
+
+      void (async () => {
+        const authCheck = await verifyOwnerAuthorization(user);
+        if (!active) return;
+
+        if (!authCheck.authorized) {
+          await signOut(auth).catch(() => {});
+          if (!active) return;
+          setAdminSession(null);
+          setFirebaseAdminEmail(null);
+          setBookings([]);
+          setEnquiries([]);
+          setReviews([]);
+          setAuthError(
+            authCheck.error ||
+              'Access denied. Please sign in with the authorized hotel owner Google account.'
+          );
+          setAdminSyncLoading(false);
+          setAuthLoading(false);
+          return;
+        }
+
+        const userEmail = user.email || '';
+        setAuthError(null);
+        setFirebaseAdminEmail(userEmail);
+        setAdminSession({
+          email: userEmail,
+          role: 'Hotel Owner',
+          loggedInAt: new Date().toISOString(),
+          authMode: 'firebase-google',
+        });
+        setAuthLoading(false);
+        setAdminSyncLoading(true);
+        setSyncError(null);
+
+        let bookingsReady = false;
+        let enquiriesReady = false;
+        const finishAdminLoading = () => {
+          if (bookingsReady && enquiriesReady) {
+            setAdminSyncLoading(false);
+          }
+        };
+
         unsubscribeBookings = subscribeToBookingsAsAdmin(
           (remoteBookings) => {
-            setBookings((prev) => {
-              const map = new Map<string, BookingRecord>();
-              for (const item of remoteBookings) {
-                map.set(item.id, item);
-              }
-              for (const local of prev) {
-                if (!map.has(local.id)) {
-                  map.set(local.id, local);
-                }
-              }
-              return Array.from(map.values());
-            });
+            setFirestoreConnected(true);
+            setBookings(hotelApiService.filterGenuineRecords(remoteBookings));
+            bookingsReady = true;
+            finishAdminLoading();
           },
-          () => {
-            // Keep local bookings available if Firestore permissions are restricted for this Google account
+          (err) => {
+            setSyncError(formatFriendlyFirestoreError(err));
+            bookingsReady = true;
+            finishAdminLoading();
           }
         );
-      } else {
-        setFirebaseAdminEmail(null);
-      }
+
+        unsubscribeEnquiries = subscribeToEnquiriesAsAdmin(
+          (remoteEnquiries) => {
+            setFirestoreConnected(true);
+            setEnquiries(hotelApiService.filterGenuineRecords(remoteEnquiries));
+            enquiriesReady = true;
+            finishAdminLoading();
+          },
+          (err) => {
+            setSyncError(formatFriendlyFirestoreError(err));
+            enquiriesReady = true;
+            finishAdminLoading();
+          }
+        );
+
+        unsubscribeAdminReviews = subscribeToAllReviewsAsAdmin(
+          (remoteReviews) => {
+            setReviews(remoteReviews);
+          },
+          (err) => {
+            setSyncError(formatFriendlyFirestoreError(err));
+          }
+        );
+
+        if (!seededOnceRef.current) {
+          seededOnceRef.current = true;
+          void seedInitialCatalogToFirestore({
+            rooms: roomsRef.current,
+            galleryPhotos: galleryRef.current,
+            services: servicesRef.current,
+            hotelInfo: hotelInfoRef.current,
+          }).catch((err) => {
+            setSyncError(formatFriendlyFirestoreError(err));
+          });
+        }
+      })();
     });
 
     return () => {
+      active = false;
       unsubscribeAuth();
-      if (unsubscribeBookings) unsubscribeBookings();
+      cleanupAdminListeners();
     };
   }, []);
 
-  const loginAdmin = useCallback(
-    async (email: string, password: string, rememberMe: boolean) => {
-      const result = await hotelApiService.loginAdmin(
-        email,
-        password,
-        rememberMe
-      );
-      if (result.success && result.session) {
-        setAdminSession(result.session);
-      }
-      return { success: result.success, error: result.error };
-    },
-    []
-  );
+  const requireFirebaseAdmin = useCallback((): StoreActionResult | null => {
+    if (!auth.currentUser || !firebaseAdminEmail) {
+      const msg =
+        'Cloud Firestore sync requires signing in with your authorized Google owner account.';
+      setSyncError(msg);
+      return { ok: false, error: msg, reason: msg };
+    }
+    return null;
+  }, [firebaseAdminEmail]);
 
   const signInAdminWithGoogle = useCallback(async () => {
+    setAuthError(null);
     try {
       const cred = await signInWithPopup(auth, googleAuthProvider);
-      const userEmail = cred.user.email || 'owner@hotel';
-      const session: AdminSession = {
+      const authCheck = await verifyOwnerAuthorization(cred.user);
+      if (!authCheck.authorized) {
+        await signOut(auth).catch(() => {});
+        const denyMsg =
+          authCheck.error ||
+          'Only the authorized hotel owner Google account can sign in.';
+        setAuthError(denyMsg);
+        return { success: false, error: denyMsg };
+      }
+
+      const userEmail = cred.user.email || '';
+      setFirebaseAdminEmail(userEmail);
+      setAdminSession({
         email: userEmail,
         role: 'Hotel Owner',
         loggedInAt: new Date().toISOString(),
-        rememberMe: true,
-        authMode: 'local-demo',
-      };
-      setAdminSession(session);
-      setFirebaseAdminEmail(userEmail);
+        authMode: 'firebase-google',
+      });
+      setSyncError(null);
+      setAuthError(null);
       return { success: true };
     } catch (err) {
-      return {
-        success: false,
-        error:
-          err instanceof Error
-            ? err.message
-            : 'Google Sign-In was cancelled or failed.',
-      };
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Google Sign-In was cancelled or failed.';
+      setAuthError(msg);
+      return { success: false, error: msg };
     }
   }, []);
 
   const logoutAdmin = useCallback(() => {
-    hotelApiService.logoutAdmin();
+    hotelApiService.clearLegacyDemoStorage();
     void signOut(auth).catch(() => {});
     setAdminSession(null);
     setFirebaseAdminEmail(null);
+    setBookings([]);
+    setEnquiries([]);
+    setReviews([]);
+    setAuthError(null);
+    setSyncError(null);
   }, []);
 
+  const syncCatalogNow = useCallback(async (): Promise<StoreActionResult> => {
+    const authFail = requireFirebaseAdmin();
+    if (authFail) return authFail;
+
+    try {
+      await Promise.all([
+        ...roomsRef.current.map((room, index) => saveRoomToFirestore(room, index)),
+        ...galleryRef.current.map((photo, index) =>
+          saveGalleryPhotoToFirestore(photo, index)
+        ),
+        ...servicesRef.current.map((svc, index) =>
+          saveServiceToFirestore(svc, index)
+        ),
+        saveHotelSettingsToFirestore(hotelInfoRef.current, true),
+      ]);
+      setSyncError(null);
+      return { ok: true };
+    } catch (err) {
+      const msg = formatFriendlyFirestoreError(err);
+      setSyncError(msg);
+      return { ok: false, error: msg };
+    }
+  }, [requireFirebaseAdmin]);
+
   const saveRoom = useCallback(
-    (room: AdminRoomCategory, isNew: boolean) => {
+    async (
+      room: AdminRoomCategory,
+      isNew: boolean
+    ): Promise<StoreActionResult> => {
       const normalizedName = room.name.trim().toLowerCase();
       const duplicate = rooms.some(
         (existing) =>
@@ -593,51 +886,124 @@ export function HotelStoreProvider({ children }: { children: ReactNode }) {
         };
       }
 
-      setRooms((prev) =>
-        isNew
-          ? [room, ...prev]
-          : prev.map((existing) => (existing.id === room.id ? room : existing))
-      );
-      return { ok: true };
+      const authFail = requireFirebaseAdmin();
+      if (authFail) return authFail;
+
+      const existingIdx = rooms.findIndex((r) => r.id === room.id);
+      const sortOrder = isNew ? 0 : existingIdx >= 0 ? existingIdx : rooms.length;
+
+      try {
+        await saveRoomToFirestore(room, sortOrder);
+        setRooms((prev) =>
+          isNew
+            ? [room, ...prev]
+            : prev.map((existing) => (existing.id === room.id ? room : existing))
+        );
+        setSyncError(null);
+        return { ok: true };
+      } catch (err) {
+        const msg = formatFriendlyFirestoreError(err);
+        setSyncError(msg);
+        return { ok: false, error: msg };
+      }
     },
-    [rooms]
+    [rooms, requireFirebaseAdmin]
   );
 
-  const deleteRoom = useCallback((roomId: string) => {
-    setRooms((prev) => prev.filter((room) => room.id !== roomId));
-  }, []);
+  const deleteRoom = useCallback(
+    async (roomId: string): Promise<StoreActionResult> => {
+      const authFail = requireFirebaseAdmin();
+      if (authFail) return authFail;
 
-  const toggleRoomActive = useCallback((roomId: string) => {
-    setRooms((prev) =>
-      prev.map((room) =>
-        room.id === roomId ? { ...room, isActive: !room.isActive } : room
-      )
-    );
-  }, []);
+      try {
+        await deleteRoomFromFirestore(roomId);
+        setRooms((prev) => prev.filter((room) => room.id !== roomId));
+        setSyncError(null);
+        return { ok: true };
+      } catch (err) {
+        const msg = formatFriendlyFirestoreError(err);
+        setSyncError(msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [requireFirebaseAdmin]
+  );
+
+  const toggleRoomActive = useCallback(
+    async (roomId: string): Promise<StoreActionResult> => {
+      const authFail = requireFirebaseAdmin();
+      if (authFail) return authFail;
+
+      const idx = rooms.findIndex((r) => r.id === roomId);
+      if (idx === -1) return { ok: false, error: 'Room not found.' };
+      const updated: AdminRoomCategory = {
+        ...rooms[idx],
+        isActive: !rooms[idx].isActive,
+      };
+
+      try {
+        await saveRoomToFirestore(updated, idx);
+        setRooms((prev) =>
+          prev.map((room) => (room.id === roomId ? updated : room))
+        );
+        setSyncError(null);
+        return { ok: true };
+      } catch (err) {
+        const msg = formatFriendlyFirestoreError(err);
+        setSyncError(msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [rooms, requireFirebaseAdmin]
+  );
 
   const setRoomAvailability = useCallback(
-    (roomId: string, status: RoomAvailabilityStatus) => {
-      setRooms((prev) =>
-        prev.map((room) =>
-          room.id === roomId ? { ...room, availabilityStatus: status } : room
-        )
-      );
+    async (
+      roomId: string,
+      status: RoomAvailabilityStatus
+    ): Promise<StoreActionResult> => {
+      const authFail = requireFirebaseAdmin();
+      if (authFail) return authFail;
+
+      const idx = rooms.findIndex((r) => r.id === roomId);
+      if (idx === -1) return { ok: false, error: 'Room not found.' };
+      const updated: AdminRoomCategory = {
+        ...rooms[idx],
+        availabilityStatus: status,
+      };
+
+      try {
+        await saveRoomToFirestore(updated, idx);
+        setRooms((prev) =>
+          prev.map((room) => (room.id === roomId ? updated : room))
+        );
+        setSyncError(null);
+        return { ok: true };
+      } catch (err) {
+        const msg = formatFriendlyFirestoreError(err);
+        setSyncError(msg);
+        return { ok: false, error: msg };
+      }
     },
-    []
+    [rooms, requireFirebaseAdmin]
   );
 
   const addBooking = useCallback(
     async (input: AddBookingInput): Promise<AddBookingResult> => {
       const nights = calculateStayNights(input.checkIn, input.checkOut);
       const estimatedAmount = Math.max(0, nights * input.pricePerNight);
-      const isRetryForExisting = Boolean(
-        input.existingBookingId &&
-          bookings.some((b) => b.id === input.existingBookingId)
-      );
+      const existingBooking = input.existingBookingId
+        ? bookings.find((b) => b.id === input.existingBookingId)
+        : undefined;
+      const isRetryForExisting = Boolean(input.existingBookingId);
       const bookingId =
         isRetryForExisting && input.existingBookingId
           ? input.existingBookingId
           : `BK-${Date.now().toString(36).toUpperCase()}`;
+
+      const skipWhatsapp =
+        existingBooking?.whatsappNotificationStatus === 'sent';
+      const skipEmail = existingBooking?.emailNotificationStatus === 'sent';
 
       const newRecord: BookingRecord = {
         id: bookingId,
@@ -655,16 +1021,17 @@ export function HotelStoreProvider({ children }: { children: ReactNode }) {
         adults: input.adults,
         children: input.children,
         guestsCount: input.adults + input.children,
-        bookingDate: new Date().toISOString().split('T')[0],
-        status: 'Pending',
+        bookingDate:
+          existingBooking?.bookingDate ||
+          new Date().toISOString().split('T')[0],
+        status: existingBooking?.status || 'Pending',
         specialRequests: input.specialRequests,
         arrivalWindow: input.arrivalWindow,
         idDocumentType: input.idDocumentType,
         idDocumentMasked: input.idDocumentMasked,
         hasPrivateIdAttachment: input.hasPrivateIdAttachment,
-        whatsappNotificationStatus: 'pending',
-        emailNotificationStatus: 'pending',
-        isDemoData: false,
+        whatsappNotificationStatus: skipWhatsapp ? 'sent' : 'pending',
+        emailNotificationStatus: skipEmail ? 'sent' : 'pending',
       };
 
       // Step 1: Save booking into Firestore database BEFORE triggering notifications (skip duplicate insert on retry).
@@ -672,13 +1039,15 @@ export function HotelStoreProvider({ children }: { children: ReactNode }) {
         try {
           await saveBookingToFirestore(newRecord);
         } catch (err) {
-          console.error('Firestore booking persistence failed:', err);
+          throw new Error(formatFriendlyFirestoreError(err));
         }
 
         setBookings((prev) => [newRecord, ...prev]);
       } else {
         setBookings((prev) =>
-          prev.map((item) => (item.id === bookingId ? newRecord : item))
+          prev.some((item) => item.id === bookingId)
+            ? prev.map((item) => (item.id === bookingId ? newRecord : item))
+            : [newRecord, ...prev]
         );
       }
 
@@ -688,7 +1057,8 @@ export function HotelStoreProvider({ children }: { children: ReactNode }) {
         : `${bookingId}-initial`;
       const notifyRes = await hotelApiService.sendBookingNotifications(
         newRecord,
-        idempotencyKey
+        idempotencyKey,
+        { skipWhatsapp, skipEmail }
       );
 
       if (notifyRes.log) {
@@ -718,8 +1088,8 @@ export function HotelStoreProvider({ children }: { children: ReactNode }) {
 
       const failedRecord: BookingRecord = {
         ...newRecord,
-        whatsappNotificationStatus: 'failed',
-        emailNotificationStatus: 'failed',
+        whatsappNotificationStatus: skipWhatsapp ? 'sent' : 'failed',
+        emailNotificationStatus: skipEmail ? 'sent' : 'failed',
       };
       setBookings((prev) =>
         prev.map((item) => (item.id === bookingId ? failedRecord : item))
@@ -741,7 +1111,10 @@ export function HotelStoreProvider({ children }: { children: ReactNode }) {
       const target = bookings.find((b) => b.id === bookingId);
       if (!target) return null;
 
-      const res = await hotelApiService.retryBookingNotifications(target);
+      const res = await hotelApiService.retryBookingNotifications(target, {
+        skipWhatsapp: target.whatsappNotificationStatus === 'sent',
+        skipEmail: target.emailNotificationStatus === 'sent',
+      });
       if (res.log) {
         const waStatus = res.log.whatsapp.status;
         const emailStatus = res.log.email.status;
@@ -771,7 +1144,10 @@ export function HotelStoreProvider({ children }: { children: ReactNode }) {
   );
 
   const updateBookingStatus = useCallback(
-    (bookingId: string, nextStatus: BookingStatus): ConfirmBookingResult => {
+    async (
+      bookingId: string,
+      nextStatus: BookingStatus
+    ): Promise<StoreActionResult> => {
       const target = bookings.find((b) => b.id === bookingId);
       if (!target) {
         return { ok: false, reason: 'Booking record not found.' };
@@ -810,116 +1186,468 @@ export function HotelStoreProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      setBookings((prev) =>
-        prev.map((item) =>
-          item.id === bookingId ? { ...item, status: nextStatus } : item
-        )
-      );
+      const authFail = requireFirebaseAdmin();
+      if (authFail) return authFail;
 
-      if (auth.currentUser && !target.isDemoData) {
-        void updateBookingStatusInFirestore(bookingId, {
+      try {
+        await updateBookingStatusInFirestore(bookingId, {
           status: nextStatus,
-        }).catch(() => {});
+        });
+        setBookings((prev) =>
+          prev.map((item) =>
+            item.id === bookingId ? { ...item, status: nextStatus } : item
+          )
+        );
+        setSyncError(null);
+        return { ok: true };
+      } catch (err) {
+        const msg = formatFriendlyFirestoreError(err);
+        setSyncError(msg);
+        return { ok: false, reason: msg, error: msg };
       }
-
-      return { ok: true };
     },
-    [bookings, rooms]
+    [bookings, rooms, requireFirebaseAdmin]
   );
 
   const addGalleryPhoto = useCallback(
-    (photo: Omit<AdminGalleryPhoto, 'id'>) => {
+    async (photo: Omit<AdminGalleryPhoto, 'id'>): Promise<StoreActionResult> => {
+      const authFail = requireFirebaseAdmin();
+      if (authFail) return authFail;
+
       const next: AdminGalleryPhoto = {
         ...photo,
-        id: `gal-${Date.now().toString(36)}`,
+        id: `gal-${Date.now().toString(36)}-${Math.random()
+          .toString(36)
+          .slice(2, 6)}`,
       };
-      setGalleryPhotos((prev) => [next, ...prev]);
+
+      try {
+        await saveGalleryPhotoToFirestore(next, 0);
+        setGalleryPhotos((prev) => [next, ...prev]);
+        setSyncError(null);
+        return { ok: true };
+      } catch (err) {
+        const msg = formatFriendlyFirestoreError(err);
+        setSyncError(msg);
+        return { ok: false, error: msg };
+      }
     },
-    []
+    [requireFirebaseAdmin]
   );
 
-  const updateGalleryPhoto = useCallback((photo: AdminGalleryPhoto) => {
-    setGalleryPhotos((prev) =>
-      prev.map((item) => (item.id === photo.id ? photo : item))
-    );
-  }, []);
+  const updateGalleryPhoto = useCallback(
+    async (photo: AdminGalleryPhoto): Promise<StoreActionResult> => {
+      const authFail = requireFirebaseAdmin();
+      if (authFail) return authFail;
 
-  const deleteGalleryPhoto = useCallback((photoId: string) => {
-    setGalleryPhotos((prev) => prev.filter((item) => item.id !== photoId));
-  }, []);
+      const idx = galleryPhotos.findIndex((p) => p.id === photo.id);
+      try {
+        await saveGalleryPhotoToFirestore(
+          photo,
+          idx >= 0 ? idx : galleryPhotos.length
+        );
+        setGalleryPhotos((prev) =>
+          prev.map((item) => (item.id === photo.id ? photo : item))
+        );
+        setSyncError(null);
+        return { ok: true };
+      } catch (err) {
+        const msg = formatFriendlyFirestoreError(err);
+        setSyncError(msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [galleryPhotos, requireFirebaseAdmin]
+  );
+
+  const deleteGalleryPhoto = useCallback(
+    async (photoId: string): Promise<StoreActionResult> => {
+      const authFail = requireFirebaseAdmin();
+      if (authFail) return authFail;
+
+      try {
+        await deleteGalleryPhotoFromFirestore(photoId);
+        setGalleryPhotos((prev) => prev.filter((item) => item.id !== photoId));
+        setSyncError(null);
+        return { ok: true };
+      } catch (err) {
+        const msg = formatFriendlyFirestoreError(err);
+        setSyncError(msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [requireFirebaseAdmin]
+  );
 
   const saveService = useCallback(
-    (service: AdminServiceItem, isNew: boolean) => {
-      setServices((prev) =>
-        isNew
-          ? [service, ...prev]
-          : prev.map((item) => (item.id === service.id ? service : item))
-      );
+    async (
+      service: AdminServiceItem,
+      isNew: boolean
+    ): Promise<StoreActionResult> => {
+      const authFail = requireFirebaseAdmin();
+      if (authFail) return authFail;
+
+      const existingIdx = services.findIndex((s) => s.id === service.id);
+      const sortOrder = isNew
+        ? 0
+        : existingIdx >= 0
+        ? existingIdx
+        : services.length;
+
+      try {
+        await saveServiceToFirestore(service, sortOrder);
+        setServices((prev) =>
+          isNew
+            ? [service, ...prev]
+            : prev.map((item) => (item.id === service.id ? service : item))
+        );
+        setSyncError(null);
+        return { ok: true };
+      } catch (err) {
+        const msg = formatFriendlyFirestoreError(err);
+        setSyncError(msg);
+        return { ok: false, error: msg };
+      }
     },
-    []
+    [services, requireFirebaseAdmin]
   );
 
-  const deleteService = useCallback((serviceId: string) => {
-    setServices((prev) => prev.filter((item) => item.id !== serviceId));
-  }, []);
+  const deleteService = useCallback(
+    async (serviceId: string): Promise<StoreActionResult> => {
+      const authFail = requireFirebaseAdmin();
+      if (authFail) return authFail;
 
-  const toggleServiceEnabled = useCallback((serviceId: string) => {
-    setServices((prev) =>
-      prev.map((item) =>
-        item.id === serviceId ? { ...item, available: !item.available } : item
-      )
-    );
-  }, []);
+      try {
+        await deleteServiceFromFirestore(serviceId);
+        setServices((prev) => prev.filter((item) => item.id !== serviceId));
+        setSyncError(null);
+        return { ok: true };
+      } catch (err) {
+        const msg = formatFriendlyFirestoreError(err);
+        setSyncError(msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [requireFirebaseAdmin]
+  );
 
-  const updateHotelInfo = useCallback((nextInfo: HotelSettingsInfo) => {
-    setHotelInfo(nextInfo);
-  }, []);
+  const toggleServiceEnabled = useCallback(
+    async (serviceId: string): Promise<StoreActionResult> => {
+      const authFail = requireFirebaseAdmin();
+      if (authFail) return authFail;
 
-  const addEnquiry = useCallback((input: AddEnquiryInput): EnquiryRecord => {
-    const record: EnquiryRecord = {
-      id: `ENQ-${Date.now().toString(36).toUpperCase()}`,
-      customerName: input.customerName,
-      phoneNumber: input.phoneNumber,
-      email: input.email,
-      subject: input.subject,
-      message: input.message,
-      roomContext: input.roomContext,
-      enquiryDate: new Date().toISOString().split('T')[0],
-      status: 'Unread',
-      isDemoData: false,
-    };
-    setEnquiries((prev) => [record, ...prev]);
-    void saveEnquiryToFirestore(record).catch(() => {});
-    return record;
-  }, []);
+      const idx = services.findIndex((s) => s.id === serviceId);
+      if (idx === -1) return { ok: false, error: 'Service not found.' };
+      const updated: AdminServiceItem = {
+        ...services[idx],
+        available: !services[idx].available,
+      };
 
-  const updateEnquiryStatus = useCallback(
-    (enquiryId: string, status: EnquiryStatus) => {
-      setEnquiries((prev) =>
-        prev.map((item) =>
-          item.id === enquiryId ? { ...item, status } : item
-        )
-      );
-      if (auth.currentUser) {
-        void updateEnquiryStatusInFirestore(enquiryId, status).catch(() => {});
+      try {
+        await saveServiceToFirestore(updated, idx);
+        setServices((prev) =>
+          prev.map((item) => (item.id === serviceId ? updated : item))
+        );
+        setSyncError(null);
+        return { ok: true };
+      } catch (err) {
+        const msg = formatFriendlyFirestoreError(err);
+        setSyncError(msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [services, requireFirebaseAdmin]
+  );
+
+  const updateHotelInfo = useCallback(
+    async (nextInfo: HotelSettingsInfo): Promise<StoreActionResult> => {
+      const authFail = requireFirebaseAdmin();
+      if (authFail) return authFail;
+
+      try {
+        await saveHotelSettingsToFirestore(nextInfo, true);
+        setHotelInfo(nextInfo);
+        setSyncError(null);
+        return { ok: true };
+      } catch (err) {
+        const msg = formatFriendlyFirestoreError(err);
+        setSyncError(msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [requireFirebaseAdmin]
+  );
+
+  const addEnquiry = useCallback(
+    async (
+      input: AddEnquiryInput
+    ): Promise<{ ok: boolean; record?: EnquiryRecord; error?: string }> => {
+      const record: EnquiryRecord = {
+        id: `ENQ-${Date.now().toString(36).toUpperCase()}`,
+        customerName: input.customerName,
+        phoneNumber: input.phoneNumber,
+        email: input.email,
+        subject: input.subject,
+        message: input.message,
+        roomContext: input.roomContext,
+        enquiryDate: new Date().toISOString().split('T')[0],
+        status: 'Unread',
+      };
+      try {
+        await saveEnquiryToFirestore(record);
+        setEnquiries((prev) => [record, ...prev]);
+        return { ok: true, record };
+      } catch (err) {
+        return {
+          ok: false,
+          error: formatFriendlyFirestoreError(err),
+        };
       }
     },
     []
   );
 
-  const deleteEnquiry = useCallback((enquiryId: string) => {
-    setEnquiries((prev) => prev.filter((item) => item.id !== enquiryId));
-  }, []);
+  const updateEnquiryStatus = useCallback(
+    async (
+      enquiryId: string,
+      status: EnquiryStatus
+    ): Promise<StoreActionResult> => {
+      const authFail = requireFirebaseAdmin();
+      if (authFail) return authFail;
 
-  const resetDemoStore = useCallback(() => {
-    hotelApiService.clearDemoData();
-    setRooms(buildInitialRooms());
-    setBookings(buildInitialDemoBookings());
-    setGalleryPhotos(GALLERY_PHOTOS);
-    setServices(HOTEL_SERVICES_DATA);
-    setHotelInfo(buildInitialSettings());
-    setEnquiries(buildInitialDemoEnquiries());
-  }, []);
+      try {
+        await updateEnquiryStatusInFirestore(enquiryId, status);
+        setEnquiries((prev) =>
+          prev.map((item) =>
+            item.id === enquiryId ? { ...item, status } : item
+          )
+        );
+        setSyncError(null);
+        return { ok: true };
+      } catch (err) {
+        const msg = formatFriendlyFirestoreError(err);
+        setSyncError(msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [requireFirebaseAdmin]
+  );
+
+  const deleteEnquiry = useCallback(
+    async (enquiryId: string): Promise<StoreActionResult> => {
+      const authFail = requireFirebaseAdmin();
+      if (authFail) return authFail;
+
+      try {
+        await deleteEnquiryFromFirestore(enquiryId);
+        setEnquiries((prev) => prev.filter((item) => item.id !== enquiryId));
+        setSyncError(null);
+        return { ok: true };
+      } catch (err) {
+        const msg = formatFriendlyFirestoreError(err);
+        setSyncError(msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [requireFirebaseAdmin]
+  );
+
+  const submitRoomReview = useCallback(
+    async (input: SubmitRoomReviewInput): Promise<StoreActionResult> => {
+      const cleanName = input.guestName.trim().replace(/\s+/g, ' ');
+      const cleanComment = (input.comment || '').trim();
+      const ratingInt = Math.round(input.rating);
+
+      if (cleanName.length < 2 || cleanName.length > 100) {
+        return {
+          ok: false,
+          error: 'Please enter your name (at least 2 characters).',
+        };
+      }
+      if (!Number.isInteger(ratingInt) || ratingInt < 1 || ratingInt > 5) {
+        return {
+          ok: false,
+          error: 'Please choose a star rating from 1 to 5.',
+        };
+      }
+      if (cleanComment.length > 1200) {
+        return {
+          ok: false,
+          error: 'Review text must be 1,200 characters or fewer.',
+        };
+      }
+
+      const now = Date.now();
+      const guard = readReviewGuard();
+      if (now - guard.lastSubmittedAt < REVIEW_COOLDOWN_MS) {
+        const waitSeconds = Math.ceil(
+          (REVIEW_COOLDOWN_MS - (now - guard.lastSubmittedAt)) / 1000
+        );
+        return {
+          ok: false,
+          error: `Please wait ${waitSeconds} seconds before submitting another review.`,
+        };
+      }
+
+      const lastRoomSubmit = guard.roomSubmissions[input.roomId] || 0;
+      if (now - lastRoomSubmit < REVIEW_PER_ROOM_WINDOW_MS) {
+        return {
+          ok: false,
+          error: `You have already submitted a review for ${input.roomName} recently.`,
+        };
+      }
+
+      const reviewDate = new Date().toISOString().split('T')[0];
+      const roomSlug = input.roomId.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 24);
+      const guestHash = hashShortString(cleanName.toLowerCase());
+      const reviewId = `REV-${roomSlug}-${guestHash}-${reviewDate}`.slice(0, 64);
+      const submissionFingerprint = `fp-${hashShortString(
+        `${input.roomId}:${cleanName.toLowerCase()}:${reviewDate}`
+      )}`;
+
+      const reviewRecord: RoomReview = {
+        id: reviewId,
+        roomId: input.roomId,
+        roomName: input.roomName,
+        guestName: cleanName,
+        rating: ratingInt,
+        comment: cleanComment,
+        reviewDate,
+        status: 'Pending',
+        submissionFingerprint,
+      };
+
+      try {
+        await saveReviewToFirestore(reviewRecord);
+        writeReviewGuard({
+          lastSubmittedAt: now,
+          roomSubmissions: {
+            ...guard.roomSubmissions,
+            [input.roomId]: now,
+          },
+        });
+        return { ok: true };
+      } catch (err) {
+        const rawMsg = err instanceof Error ? err.message : '';
+        if (
+          rawMsg.toLowerCase().includes('already') ||
+          rawMsg.toLowerCase().includes('permission') ||
+          rawMsg.toLowerCase().includes('insufficient')
+        ) {
+          return {
+            ok: false,
+            error:
+              'A review under this name has already been submitted for this room today.',
+          };
+        }
+        return {
+          ok: false,
+          error: formatFriendlyFirestoreError(err),
+        };
+      }
+    },
+    []
+  );
+
+  const updateReviewStatus = useCallback(
+    async (
+      reviewId: string,
+      status: ReviewStatus
+    ): Promise<StoreActionResult> => {
+      const authFail = requireFirebaseAdmin();
+      if (authFail) return authFail;
+
+      try {
+        await updateReviewStatusInFirestore(reviewId, status);
+        setReviews((prev) =>
+          prev.map((item) =>
+            item.id === reviewId ? { ...item, status } : item
+          )
+        );
+        setSyncError(null);
+        return { ok: true };
+      } catch (err) {
+        const msg = formatFriendlyFirestoreError(err);
+        setSyncError(msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [requireFirebaseAdmin]
+  );
+
+  const deleteReview = useCallback(
+    async (reviewId: string): Promise<StoreActionResult> => {
+      const authFail = requireFirebaseAdmin();
+      if (authFail) return authFail;
+
+      try {
+        await deleteReviewFromFirestore(reviewId);
+        setReviews((prev) => prev.filter((item) => item.id !== reviewId));
+        setApprovedReviews((prev) =>
+          prev.filter((item) => item.id !== reviewId)
+        );
+        setSyncError(null);
+        return { ok: true };
+      } catch (err) {
+        const msg = formatFriendlyFirestoreError(err);
+        setSyncError(msg);
+        return { ok: false, error: msg };
+      }
+    },
+    [requireFirebaseAdmin]
+  );
+
+  const roomRatingsMap = useMemo<Record<string, RoomRatingSummary>>(() => {
+    const grouped = new Map<string, RoomReview[]>();
+    for (const review of approvedReviews) {
+      if (review.status !== 'Approved') continue;
+      const list = grouped.get(review.roomId) || [];
+      list.push(review);
+      grouped.set(review.roomId, list);
+    }
+
+    const summary: Record<string, RoomRatingSummary> = {};
+    for (const room of rooms) {
+      const list = grouped.get(room.id) || [];
+      const totalReviews = list.length;
+      const averageRating =
+        totalReviews > 0
+          ? Math.round(
+              (list.reduce((sum, item) => sum + item.rating, 0) /
+                totalReviews) *
+                10
+            ) / 10
+          : 0;
+      summary[room.id] = {
+        roomId: room.id,
+        averageRating,
+        totalReviews,
+        approvedReviews: list,
+      };
+    }
+
+    for (const [roomId, list] of grouped.entries()) {
+      if (!summary[roomId]) {
+        const totalReviews = list.length;
+        const averageRating =
+          totalReviews > 0
+            ? Math.round(
+                (list.reduce((sum, item) => sum + item.rating, 0) /
+                  totalReviews) *
+                  10
+              ) / 10
+            : 0;
+        summary[roomId] = {
+          roomId,
+          averageRating,
+          totalReviews,
+          approvedReviews: list,
+        };
+      }
+    }
+
+    return summary;
+  }, [approvedReviews, rooms]);
 
   const activePublicRooms = useMemo(
     () => rooms.filter((room) => room.isActive),
@@ -933,10 +1661,18 @@ export function HotelStoreProvider({ children }: { children: ReactNode }) {
 
   const value: HotelStoreContextValue = {
     adminSession,
+    authLoading,
+    authError,
     firebaseAdminEmail,
-    loginAdmin,
+    isFirebaseAdminConnected: Boolean(firebaseAdminEmail),
+    firestoreConnected,
     signInAdminWithGoogle,
     logoutAdmin,
+    catalogLoading,
+    adminSyncLoading,
+    syncError,
+    clearSyncError,
+    syncCatalogNow,
     rooms,
     activePublicRooms,
     bookings,
@@ -965,7 +1701,11 @@ export function HotelStoreProvider({ children }: { children: ReactNode }) {
     addEnquiry,
     updateEnquiryStatus,
     deleteEnquiry,
-    resetDemoStore,
+    reviews,
+    roomRatingsMap,
+    submitRoomReview,
+    updateReviewStatus,
+    deleteReview,
   };
 
   return (

@@ -1,155 +1,61 @@
 import type {
-  AdminGalleryPhoto,
-  AdminRoomCategory,
-  AdminServiceItem,
-  AdminSession,
+  BookingNotificationSummary,
   BookingRecord,
-  EnquiryRecord,
-  HotelSettingsInfo,
+  NotificationConfigStatus,
 } from '@/src/types/hotel';
 
-const STORAGE_KEYS = {
-  session: 'hotel_admin_session_v1',
-  rooms: 'hotel_demo_rooms_v1',
-  bookings: 'hotel_demo_bookings_v1',
-  gallery: 'hotel_demo_gallery_v1',
-  services: 'hotel_demo_services_v1',
-  settings: 'hotel_demo_settings_v1',
-  enquiries: 'hotel_demo_enquiries_v1',
-} as const;
-
-export interface AuthResult {
-  success: boolean;
-  session?: AdminSession;
-  error?: string;
-}
+const LEGACY_DEMO_STORAGE_KEYS = [
+  'hotel_admin_session_v1',
+  'hotel_demo_rooms_v1',
+  'hotel_demo_bookings_v1',
+  'hotel_demo_gallery_v1',
+  'hotel_demo_services_v1',
+  'hotel_demo_settings_v1',
+  'hotel_demo_enquiries_v1',
+] as const;
 
 /**
- * Backend Integration Service Layer (Prepared for Part 6)
- * Currently operates in transparent Frontend Demonstration Mode using browser storage.
- * Replace each method with authenticated fetch() calls to your backend API in Part 6.
+ * Hotel Backend Integration Service Layer
+ * Coordinates booking notification endpoints and client-side image compression for Cloud Firestore.
  */
 export const hotelApiService = {
-  isBackendConnected: false,
-
-  async loginAdmin(
-    email: string,
-    password: string,
-    rememberMe: boolean
-  ): Promise<AuthResult> {
-    const cleanEmail = email.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      return { success: false, error: 'Please enter a valid admin email address.' };
-    }
-    if (password.length < 6) {
-      return {
-        success: false,
-        error: 'Password must be at least 6 characters.',
-      };
-    }
-
-    // TODO(Part 6): POST /api/admin/login and receive HttpOnly session cookie / JWT.
-    const session: AdminSession = {
-      email: cleanEmail,
-      role: 'Hotel Owner',
-      loggedInAt: new Date().toISOString(),
-      rememberMe,
-      authMode: 'local-demo',
-    };
-
+  clearLegacyDemoStorage(): void {
     try {
-      const serialized = JSON.stringify(session);
-      if (rememberMe) {
-        localStorage.setItem(STORAGE_KEYS.session, serialized);
-        sessionStorage.removeItem(STORAGE_KEYS.session);
-      } else {
-        sessionStorage.setItem(STORAGE_KEYS.session, serialized);
-        localStorage.removeItem(STORAGE_KEYS.session);
+      for (const key of LEGACY_DEMO_STORAGE_KEYS) {
+        localStorage.removeItem(key);
+        sessionStorage.removeItem(key);
       }
     } catch {
-      // Fallback safely if storage is restricted
-    }
-
-    return { success: true, session };
-  },
-
-  getStoredSession(): AdminSession | null {
-    try {
-      const raw =
-        sessionStorage.getItem(STORAGE_KEYS.session) ||
-        localStorage.getItem(STORAGE_KEYS.session);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as AdminSession;
-      if (parsed && typeof parsed.email === 'string') {
-        return parsed;
-      }
-      return null;
-    } catch {
-      return null;
+      // Ignore storage access errors in restricted browsing modes
     }
   },
 
-  logoutAdmin(): void {
-    try {
-      sessionStorage.removeItem(STORAGE_KEYS.session);
-      localStorage.removeItem(STORAGE_KEYS.session);
-    } catch {
-      // Ignore storage errors
-    }
-  },
-
-  loadState<T>(key: keyof typeof STORAGE_KEYS, fallback: T): T {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEYS[key]);
-      if (!raw) return fallback;
-      return JSON.parse(raw) as T;
-    } catch {
-      return fallback;
-    }
-  },
-
-  saveState<T>(key: keyof typeof STORAGE_KEYS, value: T): void {
-    try {
-      localStorage.setItem(STORAGE_KEYS[key], JSON.stringify(value));
-    } catch {
-      // Ignore quota exceeded errors for large uploaded images
-    }
-  },
-
-  clearDemoData(): void {
-    try {
-      localStorage.removeItem(STORAGE_KEYS.rooms);
-      localStorage.removeItem(STORAGE_KEYS.bookings);
-      localStorage.removeItem(STORAGE_KEYS.gallery);
-      localStorage.removeItem(STORAGE_KEYS.services);
-      localStorage.removeItem(STORAGE_KEYS.settings);
-      localStorage.removeItem(STORAGE_KEYS.enquiries);
-    } catch {
-      // Ignore storage errors
-    }
+  filterGenuineRecords<T extends { id: string }>(items: T[]): T[] {
+    return items.filter(
+      (item) =>
+        item &&
+        !item.id.startsWith('DEMO-BK-') &&
+        !item.id.startsWith('DEMO-ENQ-')
+    );
   },
 
   // Backend Booking Notification Endpoints (WhatsApp Cloud API + Formspree)
-  async fetchNotificationConfigStatus(): Promise<
-    import('@/src/types/hotel').NotificationConfigStatus | null
-  > {
+  async fetchNotificationConfigStatus(): Promise<NotificationConfigStatus | null> {
     try {
       const res = await fetch('/api/notifications/config-status');
       if (!res.ok) return null;
-      return (await res.json()) as import('@/src/types/hotel').NotificationConfigStatus;
+      return (await res.json()) as NotificationConfigStatus;
     } catch {
       return null;
     }
   },
 
-  async fetchNotificationLogs(): Promise<
-    import('@/src/types/hotel').BookingNotificationSummary[]
-  > {
+  async fetchNotificationLogs(): Promise<BookingNotificationSummary[]> {
     try {
       const res = await fetch('/api/notifications/logs');
       if (!res.ok) return [];
       const data = (await res.json()) as {
-        logs?: import('@/src/types/hotel').BookingNotificationSummary[];
+        logs?: BookingNotificationSummary[];
       };
       return Array.isArray(data.logs) ? data.logs : [];
     } catch {
@@ -159,9 +65,10 @@ export const hotelApiService = {
 
   async sendBookingNotifications(
     booking: BookingRecord,
-    idempotencyKey: string
+    idempotencyKey: string,
+    options?: { skipWhatsapp?: boolean; skipEmail?: boolean }
   ): Promise<{
-    log?: import('@/src/types/hotel').BookingNotificationSummary;
+    log?: BookingNotificationSummary;
     deduplicated?: boolean;
     error?: string;
   }> {
@@ -189,10 +96,18 @@ export const hotelApiService = {
           arrivalWindow: booking.arrivalWindow || '',
           specialRequests: booking.specialRequests || '',
           bookingStatus: booking.status.toUpperCase(),
+          skipWhatsapp: options?.skipWhatsapp === true,
+          skipEmail: options?.skipEmail === true,
         }),
       });
       if (!res.ok) {
-        return { error: `Notification endpoint returned HTTP ${res.status}` };
+        const errBody = (await res.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        return {
+          error:
+            errBody?.error || `Notification endpoint returned HTTP ${res.status}`,
+        };
       }
       return (await res.json()) as {
         log?: import('@/src/types/hotel').BookingNotificationSummary;
@@ -208,7 +123,10 @@ export const hotelApiService = {
     }
   },
 
-  async retryBookingNotifications(booking: BookingRecord): Promise<{
+  async retryBookingNotifications(
+    booking: BookingRecord,
+    options?: { skipWhatsapp?: boolean; skipEmail?: boolean }
+  ): Promise<{
     log?: import('@/src/types/hotel').BookingNotificationSummary;
     error?: string;
   }> {
@@ -238,11 +156,18 @@ export const hotelApiService = {
             arrivalWindow: booking.arrivalWindow || '',
             specialRequests: booking.specialRequests || '',
             bookingStatus: booking.status.toUpperCase(),
+            skipWhatsapp: options?.skipWhatsapp === true,
+            skipEmail: options?.skipEmail === true,
           }),
         }
       );
       if (!res.ok) {
-        return { error: `Retry endpoint returned HTTP ${res.status}` };
+        const errBody = (await res.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        return {
+          error: errBody?.error || `Retry endpoint returned HTTP ${res.status}`,
+        };
       }
       return (await res.json()) as {
         log?: import('@/src/types/hotel').BookingNotificationSummary;
@@ -262,11 +187,51 @@ export function readImageFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result);
-      } else {
+      if (typeof reader.result !== 'string') {
         reject(new Error('Failed to read image file.'));
+        return;
       }
+
+      const rawDataUrl = reader.result;
+      // If already compact enough for Firestore document limits, return as-is
+      if (rawDataUrl.length <= 420_000) {
+        resolve(rawDataUrl);
+        return;
+      }
+
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxDim = 1400;
+          let targetW = img.width;
+          let targetH = img.height;
+          if (targetW > maxDim || targetH > maxDim) {
+            const scale = Math.min(maxDim / targetW, maxDim / targetH);
+            targetW = Math.max(1, Math.round(targetW * scale));
+            targetH = Math.max(1, Math.round(targetH * scale));
+          }
+
+          const canvas = document.createElement('canvas');
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(rawDataUrl);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+
+          let compressed = canvas.toDataURL('image/jpeg', 0.82);
+          if (compressed.length > 780_000) {
+            compressed = canvas.toDataURL('image/jpeg', 0.65);
+          }
+          resolve(compressed.length < rawDataUrl.length ? compressed : rawDataUrl);
+        } catch {
+          resolve(rawDataUrl);
+        }
+      };
+      img.onerror = () => resolve(rawDataUrl);
+      img.src = rawDataUrl;
     };
     reader.onerror = () => reject(new Error('Failed to read image file.'));
     reader.readAsDataURL(file);

@@ -1,12 +1,16 @@
 import {
+  AlertCircle,
   ArrowRight,
   BedDouble,
   CalendarCheck2,
   CheckCircle2,
   Clock,
+  Cloud,
   DoorClosed,
-  Info,
+  Loader2,
   MessageSquareText,
+  Star,
+  X,
 } from 'lucide-react';
 import { useHotelStore } from '@/src/context/HotelStoreContext';
 import type { AdminSectionRoute } from '@/src/components/admin/AdminLayout';
@@ -16,7 +20,18 @@ interface AdminDashboardHomeProps {
 }
 
 export function AdminDashboardHome({ onNavigate }: AdminDashboardHomeProps) {
-  const { rooms, bookings, enquiries, notificationConfig } = useHotelStore();
+  const {
+    rooms,
+    bookings,
+    enquiries,
+    reviews,
+    notificationConfig,
+    isFirebaseAdminConnected,
+    adminSyncLoading,
+    syncError,
+    clearSyncError,
+    signInAdminWithGoogle,
+  } = useHotelStore();
 
   const totalRooms = rooms.length;
   const availableRooms = rooms.filter(
@@ -43,9 +58,12 @@ export function AdminDashboardHome({ onNavigate }: AdminDashboardHomeProps) {
 
   const totalEnquiries = enquiries.length;
   const unreadEnquiries = enquiries.filter((e) => e.status === 'Unread').length;
-
-  const hasDemoItems =
-    bookings.some((b) => b.isDemoData) || enquiries.some((e) => e.isDemoData);
+  const approvedReviewsCount = reviews.filter(
+    (r) => r.status === 'Approved'
+  ).length;
+  const pendingReviewsCount = reviews.filter(
+    (r) => r.status === 'Pending'
+  ).length;
 
   const kpiCards = [
     {
@@ -72,7 +90,7 @@ export function AdminDashboardHome({ onNavigate }: AdminDashboardHomeProps) {
     {
       label: 'Total Booking Requests',
       value: totalBookingRequests,
-      helper: 'Live & demonstration entries',
+      helper: 'Live Cloud Firestore records',
       icon: CalendarCheck2,
       accent: 'text-slate-700 bg-slate-100',
     },
@@ -96,6 +114,13 @@ export function AdminDashboardHome({ onNavigate }: AdminDashboardHomeProps) {
       helper: `${unreadEnquiries} unread messages`,
       icon: MessageSquareText,
       accent: 'text-blue-700 bg-blue-50',
+    },
+    {
+      label: 'Guest Reviews',
+      value: reviews.length,
+      helper: `${approvedReviewsCount} live · ${pendingReviewsCount} pending`,
+      icon: Star,
+      accent: 'text-[#8A6D3B] bg-[#C9A96E]/15',
     },
   ];
 
@@ -147,24 +172,57 @@ export function AdminDashboardHome({ onNavigate }: AdminDashboardHomeProps) {
         </div>
       )}
 
-      {/* Transparent Demonstration Data Notice */}
-      {hasDemoItems && (
-        <div className="flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50 px-5 py-4 text-xs text-amber-900 sm:flex-row sm:items-center sm:justify-between">
+      {/* Cloud Firestore Sync Status / Errors */}
+      {syncError && (
+        <div
+          role="alert"
+          className="flex items-start justify-between gap-4 rounded-xl border border-red-200 bg-red-50 px-5 py-4 text-xs text-red-900"
+        >
           <div className="flex items-start gap-2.5">
-            <Info
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+            <p className="leading-relaxed font-medium">{syncError}</p>
+          </div>
+          <button
+            type="button"
+            onClick={clearSyncError}
+            aria-label="Dismiss sync error"
+            className="text-red-700 hover:text-red-950 cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {!isFirebaseAdminConnected && (
+        <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-4 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2.5">
+            <Cloud
               className="mt-0.5 h-4 w-4 shrink-0 text-amber-700"
               aria-hidden="true"
             />
             <p className="leading-relaxed">
               <strong className="font-semibold">
-                Demonstration Data Notice:
+                Google Authentication Required for Cloud Sync:
               </strong>{' '}
-              Items marked <span className="font-semibold">[Demo]</span> are
-              initial sample entries for previewing workflows without a live
-              database. New bookings and enquiries submitted from the public
-              website appear here immediately.
+              Sign in with your authorized Google owner account to stream live
+              bookings and enquiries and publish room, gallery, service, and
+              hotel setting updates to Cloud Firestore.
             </p>
           </div>
+          <button
+            type="button"
+            onClick={() => void signInAdminWithGoogle()}
+            className="shrink-0 rounded-lg bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+          >
+            Connect Google Sync
+          </button>
+        </div>
+      )}
+
+      {adminSyncLoading && (
+        <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3 text-xs font-medium text-slate-600">
+          <Loader2 className="h-4 w-4 animate-spin text-[#8A6D3B]" />
+          <span>Syncing live bookings and enquiries from Cloud Firestore...</span>
         </div>
       )}
 
@@ -376,12 +434,7 @@ export function AdminDashboardHome({ onNavigate }: AdminDashboardHomeProps) {
                     <tr key={booking.id} className="hover:bg-slate-50/70">
                       <td className="py-3 pr-4">
                         <p className="font-medium text-slate-900">
-                          {booking.guestName}{' '}
-                          {booking.isDemoData && (
-                            <span className="text-[10px] font-semibold text-amber-700">
-                              [Demo]
-                            </span>
-                          )}
+                          {booking.guestName}
                         </p>
                         <p className="text-[11px] text-slate-500 tabular-nums">
                           {booking.mobileNumber}
@@ -441,12 +494,7 @@ export function AdminDashboardHome({ onNavigate }: AdminDashboardHomeProps) {
                 <div key={enquiry.id} className="py-3 first:pt-1 last:pb-0">
                   <div className="flex items-start justify-between gap-2">
                     <p className="text-sm font-medium text-slate-900">
-                      {enquiry.customerName}{' '}
-                      {enquiry.isDemoData && (
-                        <span className="text-[10px] font-semibold text-amber-700">
-                          [Demo]
-                        </span>
-                      )}
+                      {enquiry.customerName}
                     </p>
                     <span
                       className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium ${

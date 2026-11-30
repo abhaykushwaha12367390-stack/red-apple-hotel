@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Check,
   Expand,
+  Loader2,
   Pencil,
   Plus,
   Trash2,
@@ -53,7 +55,11 @@ export function ManageGalleryView() {
   const [deleteTarget, setDeleteTarget] = useState<AdminGalleryPhoto | null>(
     null
   );
-  const [toast, setToast] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+  const [toast, setToast] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   const filteredPhotos = useMemo(() => {
     if (categoryFilter === 'All') return galleryPhotos;
@@ -66,62 +72,106 @@ export function ManageGalleryView() {
     const files = Array.from(event.target.files || []);
     if (files.length === 0) return;
 
+    setIsSaving(true);
     let addedCount = 0;
-    for (const file of files) {
-      if (!file.type.startsWith('image/')) continue;
-      const dataUrl = await readImageFileAsDataUrl(file);
-      const baseTitle =
-        file.name.replace(/\.[^/.]+$/, '').replace(/[-_]+/g, ' ') ||
-        `${uploadCategory} Photograph`;
-      addGalleryPhoto({
-        category: uploadCategory,
-        title: baseTitle,
-        description: `Uploaded hotel photograph (${uploadCategory}).`,
-        src: dataUrl,
-        alt: `${baseTitle} — ${uploadCategory}`,
-      });
-      addedCount += 1;
-    }
+    let firstError = '';
+    try {
+      for (const file of files) {
+        if (!file.type.startsWith('image/')) continue;
+        const dataUrl = await readImageFileAsDataUrl(file);
+        const baseTitle =
+          file.name.replace(/\.[^/.]+$/, '').replace(/[-_]+/g, ' ') ||
+          `${uploadCategory} Photograph`;
+        const res = await addGalleryPhoto({
+          category: uploadCategory,
+          title: baseTitle,
+          description: `Uploaded hotel photograph (${uploadCategory}).`,
+          src: dataUrl,
+          alt: `${baseTitle} — ${uploadCategory}`,
+        });
+        if (!res.ok) {
+          firstError =
+            res.error || 'Could not upload photograph to Cloud Firestore.';
+          break;
+        }
+        addedCount += 1;
+      }
 
-    if (addedCount > 0) {
-      setToast(
-        `${addedCount} photograph${
-          addedCount === 1 ? '' : 's'
-        } added to ${uploadCategory} and synced to public Gallery.`
-      );
+      if (firstError) {
+        setToast({ type: 'error', text: firstError });
+      } else if (addedCount > 0) {
+        setToast({
+          type: 'success',
+          text: `${addedCount} photograph${
+            addedCount === 1 ? '' : 's'
+          } added to ${uploadCategory} in Cloud Firestore and synced to public Gallery.`,
+        });
+      }
+    } finally {
+      setIsSaving(false);
+      event.target.value = '';
     }
-    event.target.value = '';
   };
 
-  const handleCreateByUrl = (event: React.FormEvent) => {
+  const handleCreateByUrl = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!newTitle.trim() || !newSrc.trim()) return;
-    addGalleryPhoto({
-      category: newCategory,
-      title: newTitle.trim(),
-      description:
-        newDescription.trim() || `${newTitle.trim()} (${newCategory})`,
-      src: newSrc.trim(),
-      alt: newTitle.trim(),
-    });
-    setToast(`Added "${newTitle.trim()}" to the public gallery.`);
-    setNewTitle('');
-    setNewDescription('');
-    setNewSrc('');
-    setNewPhotoModalOpen(false);
+    setIsSaving(true);
+    try {
+      const res = await addGalleryPhoto({
+        category: newCategory,
+        title: newTitle.trim(),
+        description:
+          newDescription.trim() || `${newTitle.trim()} (${newCategory})`,
+        src: newSrc.trim(),
+        alt: newTitle.trim(),
+      });
+      if (!res.ok) {
+        setToast({
+          type: 'error',
+          text: res.error || 'Could not add photograph to Cloud Firestore.',
+        });
+        return;
+      }
+      setToast({
+        type: 'success',
+        text: `Added "${newTitle.trim()}" to Cloud Firestore and the public gallery.`,
+      });
+      setNewTitle('');
+      setNewDescription('');
+      setNewSrc('');
+      setNewPhotoModalOpen(false);
+    } finally {
+      setIsSaving(false);
+    }
   };
 
-  const handleSaveEdit = (event: React.FormEvent) => {
+  const handleSaveEdit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!editingPhoto || !editingPhoto.title.trim()) return;
-    updateGalleryPhoto({
-      ...editingPhoto,
-      title: editingPhoto.title.trim(),
-      description: editingPhoto.description.trim(),
-      alt: editingPhoto.alt.trim() || editingPhoto.title.trim(),
-    });
-    setToast(`Updated "${editingPhoto.title.trim()}".`);
-    setEditingPhoto(null);
+    setIsSaving(true);
+    try {
+      const res = await updateGalleryPhoto({
+        ...editingPhoto,
+        title: editingPhoto.title.trim(),
+        description: editingPhoto.description.trim(),
+        alt: editingPhoto.alt.trim() || editingPhoto.title.trim(),
+      });
+      if (!res.ok) {
+        setToast({
+          type: 'error',
+          text: res.error || 'Could not update photograph in Cloud Firestore.',
+        });
+        return;
+      }
+      setToast({
+        type: 'success',
+        text: `Updated "${editingPhoto.title.trim()}" in Cloud Firestore.`,
+      });
+      setEditingPhoto(null);
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -157,12 +207,17 @@ export function ManageGalleryView() {
             </select>
 
             <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-lg bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800">
-              <Upload className="h-3.5 w-3.5 text-[#C9A96E]" />
-              <span>Upload Multiple Photos</span>
+              {isSaving ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C9A96E]" />
+              ) : (
+                <Upload className="h-3.5 w-3.5 text-[#C9A96E]" />
+              )}
+              <span>{isSaving ? 'Uploading...' : 'Upload Multiple Photos'}</span>
               <input
                 type="file"
                 accept="image/*"
                 multiple
+                disabled={isSaving}
                 onChange={handleMultiFileUpload}
                 className="sr-only"
               />
@@ -199,16 +254,27 @@ export function ManageGalleryView() {
       </div>
 
       {toast && (
-        <div className="flex items-center justify-between gap-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
+        <div
+          role={toast.type === 'error' ? 'alert' : 'status'}
+          className={`flex items-center justify-between gap-4 rounded-xl border px-4 py-3 text-xs font-medium ${
+            toast.type === 'error'
+              ? 'border-red-200 bg-red-50 text-red-800'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+          }`}
+        >
           <span className="flex items-center gap-2">
-            <Check className="h-4 w-4 text-emerald-700" />
-            {toast}
+            {toast.type === 'error' ? (
+              <AlertCircle className="h-4 w-4 text-red-600" />
+            ) : (
+              <Check className="h-4 w-4 text-emerald-700" />
+            )}
+            {toast.text}
           </span>
           <button
             type="button"
-            onClick={() => setToast('')}
+            onClick={() => setToast(null)}
             aria-label="Dismiss notification"
-            className="cursor-pointer text-emerald-800"
+            className="cursor-pointer opacity-70 hover:opacity-100"
           >
             <X className="h-4 w-4" />
           </button>
@@ -528,15 +594,25 @@ export function ManageGalleryView() {
       <ConfirmActionModal
         isOpen={Boolean(deleteTarget)}
         title={`Delete "${deleteTarget?.title || 'Photograph'}"?`}
-        description="This photograph will be removed from the hotel gallery immediately."
+        description="This photograph will be removed from Cloud Firestore and the public hotel gallery immediately."
         confirmLabel="Delete Photo"
         onCancel={() => setDeleteTarget(null)}
-        onConfirm={() => {
-          if (deleteTarget) {
-            deleteGalleryPhoto(deleteTarget.id);
-            setToast(`Removed "${deleteTarget.title}".`);
-          }
+        onConfirm={async () => {
+          const target = deleteTarget;
           setDeleteTarget(null);
+          if (!target) return;
+          const res = await deleteGalleryPhoto(target.id);
+          if (!res.ok) {
+            setToast({
+              type: 'error',
+              text: res.error || `Could not remove "${target.title}".`,
+            });
+          } else {
+            setToast({
+              type: 'success',
+              text: `Removed "${target.title}" from Cloud Firestore.`,
+            });
+          }
         }}
       />
     </div>

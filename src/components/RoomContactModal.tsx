@@ -26,6 +26,7 @@ export function RoomContactModal({
   const [guestContact, setGuestContact] = useState('');
   const [message, setMessage] = useState('');
   const [formError, setFormError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
 
   useEffect(() => {
@@ -66,8 +67,21 @@ export function RoomContactModal({
   );
   const mailtoHref = `mailto:${hotelInfo.email}?subject=${mailtoSubject}`;
 
-  const handleSubmit = (event: React.FormEvent) => {
+  const originalPrice =
+    typeof room.originalPrice === 'number'
+      ? room.originalPrice
+      : room.pricePerNight === 999
+      ? 1999
+      : 0;
+  const hasDiscount = originalPrice > room.pricePerNight;
+  const discountPercent = hasDiscount
+    ? Math.round(((originalPrice - room.pricePerNight) / originalPrice) * 100)
+    : 0;
+
+  const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (isSubmitting) return;
+
     if (guestName.trim().length < 2) {
       setFormError('Please enter your name.');
       return;
@@ -83,17 +97,30 @@ export function RoomContactModal({
 
     const trimmedContact = guestContact.trim();
     const isEmail = trimmedContact.includes('@');
-    addEnquiry({
-      customerName: guestName.trim(),
-      phoneNumber: isEmail ? 'Not provided' : trimmedContact,
-      email: isEmail ? trimmedContact : 'Not provided',
-      subject: `Room Enquiry: ${room.name}`,
-      message: message.trim(),
-      roomContext: room.name,
-    });
-
     setFormError('');
-    setSubmitted(true);
+    setIsSubmitting(true);
+
+    try {
+      const res = await addEnquiry({
+        customerName: guestName.trim(),
+        phoneNumber: isEmail ? 'Not provided' : trimmedContact,
+        email: isEmail ? trimmedContact : 'Not provided',
+        subject: `Room Enquiry: ${room.name}`,
+        message: message.trim(),
+        roomContext: room.name,
+      });
+
+      if (!res.ok) {
+        setFormError(
+          res.error || 'Could not submit your enquiry. Please try again.'
+        );
+        return;
+      }
+
+      setSubmitted(true);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -157,20 +184,27 @@ export function RoomContactModal({
                   <p className="mt-1 flex flex-wrap items-baseline gap-2 font-display text-xl text-white">
                     <span>{room.name} ·</span>
                     <span className="inline-flex items-baseline gap-1.5 tabular-nums">
-                      <span className="font-sans text-xs text-white/55 line-through">
-                        {room.currencySymbol}1,999
-                      </span>
-                      <span className="font-sans text-xs text-white/55" aria-hidden="true">
-                        →
-                      </span>
+                      {hasDiscount && (
+                        <>
+                          <span className="font-sans text-xs text-white/55 line-through">
+                            {room.currencySymbol}
+                            {originalPrice.toLocaleString('en-IN')}
+                          </span>
+                          <span className="font-sans text-xs text-white/55" aria-hidden="true">
+                            →
+                          </span>
+                        </>
+                      )}
                       <span className="text-[#E2CFA4]">
                         {room.currencySymbol}
                         {room.pricePerNight.toLocaleString('en-IN')}/night
                       </span>
                     </span>
-                    <span className="rounded bg-[#C9A96E]/20 px-1.5 py-0.5 font-sans text-[10px] font-semibold tracking-wider uppercase text-[#E2CFA4]">
-                      50% OFF
-                    </span>
+                    {hasDiscount && (
+                      <span className="rounded bg-[#C9A96E]/20 px-1.5 py-0.5 font-sans text-[10px] font-semibold tracking-wider uppercase text-[#E2CFA4]">
+                        {discountPercent}% OFF
+                      </span>
+                    )}
                   </p>
                 </div>
 
@@ -312,9 +346,10 @@ export function RoomContactModal({
                     </button>
                     <button
                       type="submit"
-                      className="min-h-[42px] rounded-full bg-[#C9A96E] px-6 py-2 text-xs font-semibold text-[#0A0A0B] transition-colors hover:bg-[#E2CFA4] cursor-pointer"
+                      disabled={isSubmitting}
+                      className="min-h-[42px] rounded-full bg-[#C9A96E] px-6 py-2 text-xs font-semibold text-[#0A0A0B] transition-colors hover:bg-[#E2CFA4] disabled:opacity-60 cursor-pointer"
                     >
-                      Send Enquiry
+                      {isSubmitting ? 'Sending...' : 'Send Enquiry'}
                     </button>
                   </div>
                 </form>

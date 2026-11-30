@@ -53,7 +53,7 @@ function formatChannelBadge(status?: NotificationChannelStatus) {
       };
     default:
       return {
-        label: 'Demo Entry',
+        label: 'Not Dispatched',
         cls: 'bg-slate-100 text-slate-600 border-slate-200',
       };
   }
@@ -65,6 +65,7 @@ export function ManageBookingsView() {
     hotelInfo,
     notificationLogs,
     notificationConfig,
+    adminSyncLoading,
     updateBookingStatus,
     retryBookingNotifications,
   } = useHotelStore();
@@ -78,6 +79,9 @@ export function ManageBookingsView() {
     null
   );
   const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [updatingBookingId, setUpdatingBookingId] = useState<string | null>(
+    null
+  );
   const [actionFeedback, setActionFeedback] = useState<{
     type: 'error' | 'success';
     text: string;
@@ -110,28 +114,34 @@ export function ManageBookingsView() {
     });
   }, [bookings, searchQuery, statusFilter, dateFilter]);
 
-  const handleStatusChange = (
+  const handleStatusChange = async (
     booking: BookingRecord,
     nextStatus: BookingStatus
   ) => {
-    const result = updateBookingStatus(booking.id, nextStatus);
-    if (!result.ok) {
+    setUpdatingBookingId(booking.id);
+    try {
+      const result = await updateBookingStatus(booking.id, nextStatus);
+      if (!result.ok) {
+        setActionFeedback({
+          type: 'error',
+          text:
+            result.reason ||
+            result.error ||
+            'Unable to update booking status due to an availability conflict.',
+        });
+        return;
+      }
+
       setActionFeedback({
-        type: 'error',
-        text:
-          result.reason ||
-          'Unable to update booking status due to an availability conflict.',
+        type: 'success',
+        text: `Booking ${booking.id} (${booking.guestName}) marked as ${nextStatus} and synced to Cloud Firestore.`,
       });
-      return;
-    }
 
-    setActionFeedback({
-      type: 'success',
-      text: `Booking ${booking.id} (${booking.guestName}) marked as ${nextStatus}.`,
-    });
-
-    if (selectedBooking && selectedBooking.id === booking.id) {
-      setSelectedBooking({ ...selectedBooking, status: nextStatus });
+      if (selectedBooking && selectedBooking.id === booking.id) {
+        setSelectedBooking({ ...selectedBooking, status: nextStatus });
+      }
+    } finally {
+      setUpdatingBookingId(null);
     }
   };
 
@@ -307,14 +317,18 @@ export function ManageBookingsView() {
 
       {/* Bookings Table */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        {filteredBookings.length === 0 ? (
+        {adminSyncLoading && bookings.length === 0 ? (
+          <div className="p-12 text-center text-xs font-medium text-slate-500">
+            Loading reservations from Cloud Firestore...
+          </div>
+        ) : filteredBookings.length === 0 ? (
           <div className="p-12 text-center">
             <p className="text-base font-semibold text-slate-900">
               No matching booking requests
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              Try clearing your search or status filter, or submit a test
-              reservation from the public website.
+              Try clearing your search or status filter, or wait for new guest
+              reservations from the public website.
             </p>
           </div>
         ) : (
@@ -346,18 +360,12 @@ export function ManageBookingsView() {
                   const waBadge = formatChannelBadge(waStatus);
                   const emailBadge = formatChannelBadge(emailStatus);
                   const canRetry =
-                    !booking.isDemoData &&
-                    (waStatus !== 'sent' || emailStatus !== 'sent');
+                    waStatus !== 'sent' || emailStatus !== 'sent';
 
                   return (
                     <tr key={booking.id} className="hover:bg-slate-50/70">
                       <td className="px-4 py-3.5 font-semibold text-slate-900 tabular-nums whitespace-nowrap">
                         {booking.id}
-                        {booking.isDemoData && (
-                          <span className="ml-1.5 text-[10px] font-semibold text-amber-700">
-                            [Demo]
-                          </span>
-                        )}
                       </td>
                       <td className="px-4 py-3.5 font-medium text-slate-900 whitespace-nowrap">
                         {booking.guestName}
@@ -380,39 +388,34 @@ export function ManageBookingsView() {
                           {booking.children > 0 ? `+${booking.children}C` : ''})
                         </span>
                         <span className="block text-[11px] font-semibold text-slate-900">
-                          {booking.currencySymbol || '$'}
-                          {(booking.estimatedAmount || 0).toLocaleString('en-US')}
+                          {booking.currencySymbol || '₹'}
+                          {(booking.estimatedAmount || 0).toLocaleString('en-IN')}
                         </span>
                       </td>
                       <td className="px-4 py-3.5 text-slate-500 tabular-nums whitespace-nowrap">
                         {booking.bookingDate}
                       </td>
                       <td className="px-4 py-3.5 whitespace-nowrap">
-                        {booking.isDemoData ? (
-                          <span className="text-[11px] text-slate-400">
-                            Sample entry
+                        <div className="flex flex-col gap-1">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-medium ${waBadge.cls}`}
+                          >
+                            WA: {waBadge.label}
                           </span>
-                        ) : (
-                          <div className="flex flex-col gap-1">
-                            <span
-                              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-medium ${waBadge.cls}`}
-                            >
-                              WA: {waBadge.label}
-                            </span>
-                            <span
-                              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-medium ${emailBadge.cls}`}
-                            >
-                              Email: {emailBadge.label}
-                            </span>
-                          </div>
-                        )}
+                          <span
+                            className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-medium ${emailBadge.cls}`}
+                          >
+                            Email: {emailBadge.label}
+                          </span>
+                        </div>
                       </td>
                       <td className="px-4 py-3.5 whitespace-nowrap">
                         <select
                           aria-label={`Change status for ${booking.id}`}
+                          disabled={updatingBookingId === booking.id}
                           value={booking.status}
                           onChange={(e) =>
-                            handleStatusChange(
+                            void handleStatusChange(
                               booking,
                               e.target.value as BookingStatus
                             )
@@ -582,74 +585,72 @@ export function ManageBookingsView() {
             </dl>
 
             {/* Automatic Notification Delivery Log */}
-            {!selectedBooking.isDemoData && (
-              <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="flex items-center gap-1.5 font-semibold text-slate-800">
-                    <Bell className="h-4 w-4 text-[#8A6D3B]" />
-                    <span>Owner Notification Status</span>
+            <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 font-semibold text-slate-800">
+                  <Bell className="h-4 w-4 text-[#8A6D3B]" />
+                  <span>Owner Notification Status</span>
+                </p>
+                {(selectedLog?.whatsapp.status !== 'sent' ||
+                  selectedLog?.email.status !== 'sent') && (
+                  <button
+                    type="button"
+                    disabled={retryingId === selectedBooking.id}
+                    onClick={() => handleRetryNotifications(selectedBooking)}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${
+                        retryingId === selectedBooking.id
+                          ? 'animate-spin'
+                          : ''
+                      }`}
+                    />
+                    <span>Retry Unsent</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="rounded-lg border border-slate-200 bg-white p-3">
+                  <p className="font-semibold text-slate-800">
+                    WhatsApp ({selectedLog?.whatsapp.recipient || '+91 88601 51690'})
                   </p>
-                  {(selectedLog?.whatsapp.status !== 'sent' ||
-                    selectedLog?.email.status !== 'sent') && (
-                    <button
-                      type="button"
-                      disabled={retryingId === selectedBooking.id}
-                      onClick={() => handleRetryNotifications(selectedBooking)}
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
-                    >
-                      <RefreshCw
-                        className={`h-3 w-3 ${
-                          retryingId === selectedBooking.id
-                            ? 'animate-spin'
-                            : ''
-                        }`}
-                      />
-                      <span>Retry Unsent</span>
-                    </button>
+                  <p className="mt-1 text-[11px] text-slate-600">
+                    Status:{' '}
+                    <strong className="uppercase">
+                      {selectedLog?.whatsapp.status ||
+                        selectedBooking.whatsappNotificationStatus ||
+                        'pending'}
+                    </strong>
+                  </p>
+                  {selectedLog?.whatsapp.errorMessage && (
+                    <p className="mt-1 text-[11px] text-amber-800">
+                      {selectedLog.whatsapp.errorMessage}
+                    </p>
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <div className="rounded-lg border border-slate-200 bg-white p-3">
-                    <p className="font-semibold text-slate-800">
-                      WhatsApp ({selectedLog?.whatsapp.recipient || '+91 88601 51690'})
+                <div className="rounded-lg border border-slate-200 bg-white p-3">
+                  <p className="font-semibold text-slate-800">
+                    Formspree ({selectedLog?.email.recipient || 'yogeshjee1987@gmail.com'})
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-600">
+                    Status:{' '}
+                    <strong className="uppercase">
+                      {selectedLog?.email.status ||
+                        selectedBooking.emailNotificationStatus ||
+                        'pending'}
+                    </strong>
+                  </p>
+                  {selectedLog?.email.errorMessage && (
+                    <p className="mt-1 text-[11px] text-amber-800">
+                      {selectedLog.email.errorMessage}
                     </p>
-                    <p className="mt-1 text-[11px] text-slate-600">
-                      Status:{' '}
-                      <strong className="uppercase">
-                        {selectedLog?.whatsapp.status ||
-                          selectedBooking.whatsappNotificationStatus ||
-                          'pending'}
-                      </strong>
-                    </p>
-                    {selectedLog?.whatsapp.errorMessage && (
-                      <p className="mt-1 text-[11px] text-amber-800">
-                        {selectedLog.whatsapp.errorMessage}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="rounded-lg border border-slate-200 bg-white p-3">
-                    <p className="font-semibold text-slate-800">
-                      Formspree ({selectedLog?.email.recipient || 'yogeshjee1987@gmail.com'})
-                    </p>
-                    <p className="mt-1 text-[11px] text-slate-600">
-                      Status:{' '}
-                      <strong className="uppercase">
-                        {selectedLog?.email.status ||
-                          selectedBooking.emailNotificationStatus ||
-                          'pending'}
-                      </strong>
-                    </p>
-                    {selectedLog?.email.errorMessage && (
-                      <p className="mt-1 text-[11px] text-amber-800">
-                        {selectedLog.email.errorMessage}
-                      </p>
-                    )}
-                  </div>
+                  )}
                 </div>
               </div>
-            )}
+            </div>
 
             <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
               <p className="flex items-center gap-1.5 font-semibold text-slate-800">

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   Eye,
   Mail,
@@ -14,8 +15,13 @@ import type { EnquiryRecord, EnquiryStatus } from '@/src/types/hotel';
 import { ConfirmActionModal } from '@/src/components/admin/ConfirmActionModal';
 
 export function ContactEnquiriesView() {
-  const { enquiries, hotelInfo, updateEnquiryStatus, deleteEnquiry } =
-    useHotelStore();
+  const {
+    enquiries,
+    hotelInfo,
+    adminSyncLoading,
+    updateEnquiryStatus,
+    deleteEnquiry,
+  } = useHotelStore();
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | EnquiryStatus>(
     'All'
@@ -24,6 +30,10 @@ export function ContactEnquiriesView() {
     null
   );
   const [deleteTarget, setDeleteTarget] = useState<EnquiryRecord | null>(null);
+  const [feedback, setFeedback] = useState<{
+    type: 'error' | 'success';
+    text: string;
+  } | null>(null);
 
   const filteredEnquiries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -40,17 +50,37 @@ export function ContactEnquiriesView() {
     });
   }, [enquiries, searchQuery, statusFilter]);
 
-  const handleOpenEnquiry = (item: EnquiryRecord) => {
+  const handleOpenEnquiry = async (item: EnquiryRecord) => {
     if (item.status === 'Unread') {
-      updateEnquiryStatus(item.id, 'Read');
       setSelectedEnquiry({ ...item, status: 'Read' });
+      const res = await updateEnquiryStatus(item.id, 'Read');
+      if (!res.ok) {
+        setFeedback({
+          type: 'error',
+          text: res.error || 'Could not update enquiry status in Cloud Firestore.',
+        });
+      }
     } else {
       setSelectedEnquiry(item);
     }
   };
 
-  const handleStatusChange = (item: EnquiryRecord, status: EnquiryStatus) => {
-    updateEnquiryStatus(item.id, status);
+  const handleStatusChange = async (
+    item: EnquiryRecord,
+    status: EnquiryStatus
+  ) => {
+    const res = await updateEnquiryStatus(item.id, status);
+    if (!res.ok) {
+      setFeedback({
+        type: 'error',
+        text: res.error || 'Could not update enquiry status in Cloud Firestore.',
+      });
+      return;
+    }
+    setFeedback({
+      type: 'success',
+      text: `Enquiry from ${item.customerName} marked as ${status}.`,
+    });
     if (selectedEnquiry && selectedEnquiry.id === item.id) {
       setSelectedEnquiry({ ...selectedEnquiry, status });
     }
@@ -105,9 +135,41 @@ export function ContactEnquiriesView() {
         </div>
       </div>
 
+      {feedback && (
+        <div
+          role="alert"
+          className={`flex items-center justify-between gap-4 rounded-xl border px-4 py-3 text-xs font-medium ${
+            feedback.type === 'error'
+              ? 'border-red-200 bg-red-50 text-red-800'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {feedback.type === 'error' ? (
+              <AlertCircle className="h-4 w-4 text-red-600" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 text-emerald-700" />
+            )}
+            <span>{feedback.text}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            aria-label="Dismiss notification"
+            className="cursor-pointer opacity-70 hover:opacity-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
       {/* Enquiries Table */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        {filteredEnquiries.length === 0 ? (
+        {adminSyncLoading && enquiries.length === 0 ? (
+          <div className="p-12 text-center text-xs font-medium text-slate-500">
+            Loading enquiries from Cloud Firestore...
+          </div>
+        ) : filteredEnquiries.length === 0 ? (
           <div className="p-12 text-center">
             <p className="text-base font-semibold text-slate-900">
               No enquiries match your filter
@@ -136,11 +198,6 @@ export function ContactEnquiriesView() {
                   <tr key={item.id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3.5 font-medium text-slate-900 whitespace-nowrap">
                       {item.customerName}
-                      {item.isDemoData && (
-                        <span className="ml-1.5 text-[10px] font-semibold text-amber-700">
-                          [Demo]
-                        </span>
-                      )}
                     </td>
                     <td className="px-4 py-3.5 text-slate-600">
                       <p className="tabular-nums">{item.phoneNumber}</p>
@@ -337,14 +394,25 @@ export function ContactEnquiriesView() {
         title={`Delete enquiry from "${
           deleteTarget?.customerName || 'Guest'
         }"?`}
-        description="This enquiry will be permanently deleted from the admin inbox."
+        description="This enquiry will be permanently deleted from Cloud Firestore and the admin inbox."
         confirmLabel="Delete Enquiry"
         onCancel={() => setDeleteTarget(null)}
-        onConfirm={() => {
-          if (deleteTarget) {
-            deleteEnquiry(deleteTarget.id);
-          }
+        onConfirm={async () => {
+          const target = deleteTarget;
           setDeleteTarget(null);
+          if (!target) return;
+          const res = await deleteEnquiry(target.id);
+          if (!res.ok) {
+            setFeedback({
+              type: 'error',
+              text: res.error || 'Could not delete enquiry from Cloud Firestore.',
+            });
+          } else {
+            setFeedback({
+              type: 'success',
+              text: `Deleted enquiry from ${target.customerName}.`,
+            });
+          }
         }}
       />
     </div>

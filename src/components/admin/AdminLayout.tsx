@@ -11,6 +11,7 @@ import {
   Menu,
   MessageSquareText,
   Settings,
+  Star,
   X,
 } from 'lucide-react';
 import { HotelLogo } from '@/src/components/HotelLogo';
@@ -20,6 +21,7 @@ export type AdminSectionRoute =
   | '/admin/dashboard'
   | '/admin/rooms'
   | '/admin/bookings'
+  | '/admin/reviews'
   | '/admin/gallery'
   | '/admin/services'
   | '/admin/hotel-info'
@@ -46,12 +48,24 @@ export function AdminLayout({
   onViewPublicSite,
   children,
 }: AdminLayoutProps) {
-  const { adminSession, hotelInfo, bookings, enquiries, logoutAdmin } =
-    useHotelStore();
+  const {
+    adminSession,
+    hotelInfo,
+    bookings,
+    enquiries,
+    reviews,
+    isFirebaseAdminConnected,
+    firestoreConnected,
+    signInAdminWithGoogle,
+    logoutAdmin,
+  } = useHotelStore();
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   const pendingBookingsCount = bookings.filter(
     (b) => b.status === 'Pending'
+  ).length;
+  const pendingReviewsCount = reviews.filter(
+    (r) => r.status === 'Pending'
   ).length;
   const unreadEnquiriesCount = enquiries.filter(
     (e) => e.status === 'Unread'
@@ -73,6 +87,12 @@ export function AdminLayout({
       label: 'Manage Bookings',
       icon: CalendarCheck2,
       badgeCount: pendingBookingsCount > 0 ? pendingBookingsCount : undefined,
+    },
+    {
+      path: '/admin/reviews',
+      label: 'Manage Reviews',
+      icon: Star,
+      badgeCount: pendingReviewsCount > 0 ? pendingReviewsCount : undefined,
     },
     {
       path: '/admin/gallery',
@@ -247,9 +267,25 @@ export function AdminLayout({
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            <span className="hidden md:inline-flex items-center rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800">
-              Demo Mode · Local Browser Storage
-            </span>
+            {isFirebaseAdminConnected && firestoreConnected !== false ? (
+              <span className="hidden md:inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-800">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                Cloud Firestore · Live Sync
+              </span>
+            ) : isFirebaseAdminConnected && firestoreConnected === false ? (
+              <span className="hidden md:inline-flex items-center gap-1.5 rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-medium text-red-800">
+                <span className="h-1.5 w-1.5 rounded-full bg-red-600" />
+                Cloud Firestore · Offline / Error
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void signInAdminWithGoogle()}
+                className="hidden md:inline-flex items-center rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-100 cursor-pointer"
+              >
+                Google Sign-In Required
+              </button>
+            )}
 
             <button
               type="button"

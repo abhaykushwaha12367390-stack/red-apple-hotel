@@ -5,23 +5,44 @@ import {
   Wifi,
 } from 'lucide-react';
 import type { RoomCategory } from '@/src/data/roomsData';
+import type { RoomRatingSummary } from '@/src/types/hotel';
 import { RoomImageSlider } from '@/src/components/RoomImageSlider';
+import { StarRatingRow } from '@/src/components/StarRatingRow';
 
 interface RoomCardProps {
   room: RoomCategory;
+  ratingSummary?: RoomRatingSummary;
   onOpenLightbox: (room: RoomCategory, photoIndex: number) => void;
   onViewDetails: (room: RoomCategory) => void;
   onBookRoom: (room: RoomCategory) => void;
   onContactRoom: (room: RoomCategory) => void;
+  onOpenReviews?: (room: RoomCategory, mode: 'read' | 'write') => void;
 }
 
 export function RoomCard({
   room,
+  ratingSummary,
   onOpenLightbox,
   onViewDetails,
   onBookRoom,
   onContactRoom,
+  onOpenReviews,
 }: RoomCardProps) {
+  const totalReviews = ratingSummary?.totalReviews ?? 0;
+  const averageRating = ratingSummary?.averageRating ?? 0;
+  const isSamplePreview = Boolean(ratingSummary?.isSamplePreview);
+
+  const originalPrice =
+    typeof room.originalPrice === 'number'
+      ? room.originalPrice
+      : room.pricePerNight === 999
+      ? 1999
+      : 0;
+  const hasDiscount = originalPrice > room.pricePerNight;
+  const discountPercent = hasDiscount
+    ? Math.round(((originalPrice - room.pricePerNight) / originalPrice) * 100)
+    : 0;
+
   return (
     <article className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-black/8 bg-white text-[#111113] shadow-[0_10px_34px_rgba(0,0,0,0.06)] transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-1 hover:shadow-[0_22px_50px_rgba(0,0,0,0.11)]">
       <div>
@@ -49,16 +70,23 @@ export function RoomCard({
             </div>
 
             <div className="text-right shrink-0">
-              <span className="inline-block rounded bg-[#8A6D3B]/12 px-1.5 py-0.5 text-[10px] font-semibold tracking-wider uppercase text-[#8A6D3B]">
-                50% OFF
-              </span>
+              {hasDiscount && (
+                <span className="inline-block rounded bg-[#8A6D3B]/12 px-1.5 py-0.5 text-[10px] font-semibold tracking-wider uppercase text-[#8A6D3B]">
+                  {discountPercent}% OFF
+                </span>
+              )}
               <p className="mt-0.5 flex items-baseline justify-end gap-1.5 tabular-nums">
-                <span className="text-xs font-medium text-[#6B6B72] line-through">
-                  {room.currencySymbol}1,999
-                </span>
-                <span className="text-xs text-[#6B6B72]" aria-hidden="true">
-                  →
-                </span>
+                {hasDiscount && (
+                  <>
+                    <span className="text-xs font-medium text-[#6B6B72] line-through">
+                      {room.currencySymbol}
+                      {originalPrice.toLocaleString('en-IN')}
+                    </span>
+                    <span className="text-xs text-[#6B6B72]" aria-hidden="true">
+                      →
+                    </span>
+                  </>
+                )}
                 <span className="font-display text-2xl font-semibold text-[#111113]">
                   {room.currencySymbol}
                   {room.pricePerNight.toLocaleString('en-IN')}
@@ -68,6 +96,55 @@ export function RoomCard({
                 per night
               </p>
             </div>
+          </div>
+
+          {/* Guest Star Rating Summary */}
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+            {totalReviews > 0 ? (
+              <>
+                <StarRatingRow rating={averageRating} size="sm" />
+                <span className="text-[13px] font-bold tracking-tight text-[#111113] tabular-nums">
+                  {averageRating.toFixed(1)}/5
+                </span>
+                <span className="text-xs font-medium text-[#5C5C63] tabular-nums">
+                  ({totalReviews}{' '}
+                  {totalReviews === 1 ? 'Review' : 'Reviews'})
+                </span>
+                {import.meta.env.DEV && isSamplePreview ? (
+                  <>
+                    <span className="text-[11px] font-medium text-[#64646C]">
+                      · Sample Data
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onOpenReviews?.(room, 'write')}
+                      className="text-xs font-medium text-[#8A6D3B] underline decoration-[#D4AF65]/70 underline-offset-4 transition-colors hover:text-[#111113] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8A6D3B] cursor-pointer"
+                    >
+                      Write Review
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onOpenReviews?.(room, 'read')}
+                    className="text-xs font-medium text-[#8A6D3B] underline decoration-[#D4AF65]/70 underline-offset-4 transition-colors hover:text-[#111113] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8A6D3B] cursor-pointer"
+                  >
+                    Read Reviews
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <StarRatingRow rating={0} size="sm" />
+                <button
+                  type="button"
+                  onClick={() => onOpenReviews?.(room, 'write')}
+                  className="text-left text-xs font-medium text-[#8A6D3B] transition-colors hover:text-[#111113] hover:underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8A6D3B] cursor-pointer"
+                >
+                  Be the First to Review
+                </button>
+              </>
+            )}
           </div>
 
           <p className="mt-3 text-sm leading-relaxed text-[#4E4E55]">

@@ -46,6 +46,17 @@ export function RoomDetailsModal({
 
   if (!room) return null;
 
+  const originalPrice =
+    typeof room.originalPrice === 'number'
+      ? room.originalPrice
+      : room.pricePerNight === 999
+      ? 1999
+      : 0;
+  const hasDiscount = originalPrice > room.pricePerNight;
+  const discountPercent = hasDiscount
+    ? Math.round(((originalPrice - room.pricePerNight) / originalPrice) * 100)
+    : 0;
+
   const specifications = [
     { icon: Maximize2, label: 'Room Size', value: room.roomSize },
     { icon: BedDouble, label: 'Bed Type', value: room.bedType },
@@ -89,16 +100,23 @@ export function RoomDetailsModal({
 
           <div className="flex items-center gap-5 shrink-0">
             <div className="hidden sm:block text-right">
-              <span className="inline-block rounded bg-[#8A6D3B]/12 px-1.5 py-0.5 text-[10px] font-semibold tracking-wider uppercase text-[#8A6D3B]">
-                50% OFF
-              </span>
+              {hasDiscount && (
+                <span className="inline-block rounded bg-[#8A6D3B]/12 px-1.5 py-0.5 text-[10px] font-semibold tracking-wider uppercase text-[#8A6D3B]">
+                  {discountPercent}% OFF
+                </span>
+              )}
               <p className="mt-0.5 flex items-baseline justify-end gap-1.5 tabular-nums">
-                <span className="text-xs font-medium text-[#6B6B72] line-through">
-                  {room.currencySymbol}1,999
-                </span>
-                <span className="text-xs text-[#6B6B72]" aria-hidden="true">
-                  →
-                </span>
+                {hasDiscount && (
+                  <>
+                    <span className="text-xs font-medium text-[#6B6B72] line-through">
+                      {room.currencySymbol}
+                      {originalPrice.toLocaleString('en-IN')}
+                    </span>
+                    <span className="text-xs text-[#6B6B72]" aria-hidden="true">
+                      →
+                    </span>
+                  </>
+                )}
                 <span className="font-display text-2xl font-semibold text-[#111113]">
                   {room.currencySymbol}
                   {room.pricePerNight.toLocaleString('en-IN')}
@@ -136,17 +154,24 @@ export function RoomDetailsModal({
                 <span className="text-xs font-medium uppercase tracking-wider text-[#6B6B72]">
                   Nightly Rate
                 </span>
-                <span className="rounded bg-[#8A6D3B]/12 px-1.5 py-0.5 text-[10px] font-semibold tracking-wider uppercase text-[#8A6D3B]">
-                  50% OFF
-                </span>
+                {hasDiscount && (
+                  <span className="rounded bg-[#8A6D3B]/12 px-1.5 py-0.5 text-[10px] font-semibold tracking-wider uppercase text-[#8A6D3B]">
+                    {discountPercent}% OFF
+                  </span>
+                )}
               </div>
               <span className="flex items-baseline gap-1.5 font-display text-2xl font-semibold text-[#111113] tabular-nums">
-                <span className="font-sans text-xs font-medium text-[#6B6B72] line-through">
-                  {room.currencySymbol}1,999
-                </span>
-                <span className="font-sans text-xs text-[#6B6B72]" aria-hidden="true">
-                  →
-                </span>
+                {hasDiscount && (
+                  <>
+                    <span className="font-sans text-xs font-medium text-[#6B6B72] line-through">
+                      {room.currencySymbol}
+                      {originalPrice.toLocaleString('en-IN')}
+                    </span>
+                    <span className="font-sans text-xs text-[#6B6B72]" aria-hidden="true">
+                      →
+                    </span>
+                  </>
+                )}
                 <span>
                   {room.currencySymbol}
                   {room.pricePerNight.toLocaleString('en-IN')}

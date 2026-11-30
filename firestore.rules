@@ -21,7 +21,7 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 4 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 2 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isValidDateString(val) {
@@ -61,6 +61,7 @@ service cloud.firestore {
         'checkIn',
         'checkOut',
         'nights',
+        'pricePerNight',
         'estimatedAmount',
         'currencySymbol',
         'adults',
@@ -77,7 +78,7 @@ service cloud.firestore {
         'emailNotificationStatus',
         'createdAt'
       ]) &&
-      isValidId(data.id) && data.id.size() <= 64 &&
+      isValidId(data.id) && data.id.size() >= 4 && data.id.size() <= 64 &&
       data.guestName is string && data.guestName.size() >= 2 && data.guestName.size() <= 120 &&
       data.mobileNumber is string && data.mobileNumber.size() >= 7 && data.mobileNumber.size() <= 30 &&
       (!('emailAddress' in data) || (data.emailAddress is string && data.emailAddress.size() <= 160)) &&
@@ -86,6 +87,7 @@ service cloud.firestore {
       isValidDateString(data.checkIn) &&
       isValidDateString(data.checkOut) &&
       (!('nights' in data) || (data.nights is number && data.nights >= 1 && data.nights <= 365)) &&
+      (!('pricePerNight' in data) || (data.pricePerNight is number && data.pricePerNight >= 0 && data.pricePerNight <= 10000000)) &&
       (!('estimatedAmount' in data) || (data.estimatedAmount is number && data.estimatedAmount >= 0 && data.estimatedAmount <= 10000000)) &&
       (!('currencySymbol' in data) || (data.currencySymbol is string && data.currencySymbol.size() <= 6)) &&
       data.adults is number && data.adults >= 1 && data.adults <= 20 &&
@@ -126,7 +128,7 @@ service cloud.firestore {
         'status',
         'createdAt'
       ]) &&
-      isValidId(data.id) && data.id.size() <= 64 &&
+      isValidId(data.id) && data.id.size() >= 4 && data.id.size() <= 64 &&
       data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 120 &&
       data.phoneNumber is string && data.phoneNumber.size() >= 3 && data.phoneNumber.size() <= 40 &&
       data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
@@ -145,6 +147,255 @@ service cloud.firestore {
         data.email is string && data.email.size() >= 5 && data.email.size() <= 160 &&
         data.role == 'owner' &&
         data.createdAt is timestamp;
+    }
+
+    function isValidRoom(data) {
+      return data.keys().hasAll([
+        'id',
+        'name',
+        'categoryLabel',
+        'shortDescription',
+        'fullDescription',
+        'pricePerNight',
+        'currencySymbol',
+        'roomSize',
+        'bedType',
+        'maxGuests',
+        'bathroomInfo',
+        'acAvailability',
+        'smartTv',
+        'wifi',
+        'roomService',
+        'cardFacilities',
+        'otherFacilities',
+        'amenities',
+        'photos',
+        'isActive',
+        'availabilityStatus',
+        'totalUnits',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'id',
+        'name',
+        'categoryLabel',
+        'shortDescription',
+        'fullDescription',
+        'pricePerNight',
+        'originalPrice',
+        'currencySymbol',
+        'roomSize',
+        'bedType',
+        'maxGuests',
+        'bathroomInfo',
+        'acAvailability',
+        'smartTv',
+        'wifi',
+        'roomService',
+        'cardFacilities',
+        'otherFacilities',
+        'amenities',
+        'photos',
+        'isActive',
+        'availabilityStatus',
+        'totalUnits',
+        'sortOrder',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.id) && data.id.size() <= 64 &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+      data.categoryLabel is string && data.categoryLabel.size() <= 80 &&
+      data.shortDescription is string && data.shortDescription.size() >= 4 && data.shortDescription.size() <= 500 &&
+      data.fullDescription is string && data.fullDescription.size() <= 2000 &&
+      data.pricePerNight is number && data.pricePerNight > 0 && data.pricePerNight <= 10000000 &&
+      (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice >= 0 && data.originalPrice <= 10000000)) &&
+      data.currencySymbol is string && data.currencySymbol.size() >= 1 && data.currencySymbol.size() <= 6 &&
+      data.roomSize is string && data.roomSize.size() <= 60 &&
+      data.bedType is string && data.bedType.size() <= 80 &&
+      data.maxGuests is string && data.maxGuests.size() <= 60 &&
+      data.bathroomInfo is string && data.bathroomInfo.size() <= 300 &&
+      data.acAvailability is string && data.acAvailability.size() <= 200 &&
+      data.smartTv is string && data.smartTv.size() <= 200 &&
+      data.wifi is string && data.wifi.size() <= 200 &&
+      data.roomService is string && data.roomService.size() <= 200 &&
+      data.cardFacilities is list && data.cardFacilities.size() <= 20 &&
+      (data.cardFacilities.size() == 0 || (data.cardFacilities[0] is string && data.cardFacilities[0].size() <= 120)) &&
+      data.otherFacilities is list && data.otherFacilities.size() <= 30 &&
+      (data.otherFacilities.size() == 0 || (data.otherFacilities[0] is string && data.otherFacilities[0].size() <= 160)) &&
+      data.amenities is list && data.amenities.size() <= 40 &&
+      (data.amenities.size() == 0 || (data.amenities[0] is string && data.amenities[0].size() <= 160)) &&
+      data.photos is list && data.photos.size() >= 1 && data.photos.size() <= 25 &&
+      data.photos[0] is map &&
+      data.photos[0].keys().hasAll(['src', 'alt', 'caption']) &&
+      data.photos[0].keys().hasOnly(['src', 'alt', 'caption']) &&
+      data.photos[0].src is string && data.photos[0].src.size() >= 1 && data.photos[0].src.size() <= 900000 &&
+      data.photos[0].alt is string && data.photos[0].alt.size() <= 300 &&
+      data.photos[0].caption is string && data.photos[0].caption.size() <= 200 &&
+      data.isActive is bool &&
+      data.availabilityStatus in ['Available', 'Occupied', 'Maintenance'] &&
+      data.totalUnits is number && data.totalUnits >= 1 && data.totalUnits <= 500 &&
+      (!('sortOrder' in data) || (data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidGalleryPhoto(data) {
+      return data.keys().hasAll([
+        'id',
+        'category',
+        'title',
+        'description',
+        'src',
+        'alt',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'id',
+        'category',
+        'title',
+        'description',
+        'src',
+        'alt',
+        'sortOrder',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.id) && data.id.size() <= 64 &&
+      data.category in ['Rooms', 'Bathrooms', 'Reception', 'Restaurant', 'Facilities', 'Exterior'] &&
+      data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+      data.description is string && data.description.size() <= 500 &&
+      data.src is string && data.src.size() >= 1 && data.src.size() <= 900000 &&
+      data.alt is string && data.alt.size() <= 240 &&
+      (!('sortOrder' in data) || (data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidService(data) {
+      return data.keys().hasAll([
+        'id',
+        'title',
+        'description',
+        'iconKey',
+        'available',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'id',
+        'title',
+        'description',
+        'iconKey',
+        'available',
+        'availabilityNote',
+        'customImageSrc',
+        'sortOrder',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.id) && data.id.size() <= 64 &&
+      data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+      data.description is string && data.description.size() <= 500 &&
+      data.iconKey in ['ac', 'wifi', 'tv', 'bathroom', 'water', 'room-service', 'restaurant', 'housekeeping', 'bed', 'parking', 'laundry', 'reception'] &&
+      data.available is bool &&
+      (!('availabilityNote' in data) || (data.availabilityNote is string && data.availabilityNote.size() <= 160)) &&
+      (!('customImageSrc' in data) || (data.customImageSrc is string && data.customImageSrc.size() <= 900000)) &&
+      (!('sortOrder' in data) || (data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidHotelSettings(data) {
+      return data.keys().hasAll([
+        'id',
+        'hotelName',
+        'hotelLogoUrl',
+        'description',
+        'address',
+        'phone',
+        'whatsapp',
+        'email',
+        'googleMapsUrl',
+        'checkInTime',
+        'checkOutTime',
+        'socialLinks',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'id',
+        'hotelName',
+        'hotelLogoUrl',
+        'description',
+        'address',
+        'phone',
+        'whatsapp',
+        'email',
+        'googleMapsUrl',
+        'checkInTime',
+        'checkOutTime',
+        'socialLinks',
+        'catalogInitialized',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.id) && data.id == 'hotel' &&
+      data.hotelName is string && data.hotelName.size() >= 2 && data.hotelName.size() <= 120 &&
+      data.hotelLogoUrl is string && data.hotelLogoUrl.size() <= 900000 &&
+      data.description is string && data.description.size() <= 1000 &&
+      data.address is string && data.address.size() <= 300 &&
+      data.phone is string && data.phone.size() <= 40 &&
+      data.whatsapp is string && data.whatsapp.size() <= 40 &&
+      data.email is string && data.email.size() <= 160 &&
+      data.googleMapsUrl is string && data.googleMapsUrl.size() <= 1000 &&
+      data.checkInTime is string && data.checkInTime.size() <= 40 &&
+      data.checkOutTime is string && data.checkOutTime.size() <= 40 &&
+      data.socialLinks is map &&
+      data.socialLinks.keys().hasAll(['instagram', 'facebook', 'twitter']) &&
+      data.socialLinks.keys().hasOnly(['instagram', 'facebook', 'twitter']) &&
+      data.socialLinks.instagram is string && data.socialLinks.instagram.size() <= 300 &&
+      data.socialLinks.facebook is string && data.socialLinks.facebook.size() <= 300 &&
+      data.socialLinks.twitter is string && data.socialLinks.twitter.size() <= 300 &&
+      (!('catalogInitialized' in data) || data.catalogInitialized is bool) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll([
+        'id',
+        'roomId',
+        'roomName',
+        'guestName',
+        'rating',
+        'comment',
+        'reviewDate',
+        'status',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'id',
+        'roomId',
+        'roomName',
+        'guestName',
+        'rating',
+        'comment',
+        'reviewDate',
+        'status',
+        'submissionFingerprint',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.id) && data.id.size() >= 4 && data.id.size() <= 64 &&
+      isValidId(data.roomId) && data.roomId.size() <= 64 &&
+      data.roomName is string && data.roomName.size() >= 2 && data.roomName.size() <= 120 &&
+      data.guestName is string && data.guestName.size() >= 2 && data.guestName.size() <= 100 &&
+      data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+      data.comment is string && data.comment.size() <= 1200 &&
+      isValidDateString(data.reviewDate) &&
+      data.status in ['Pending', 'Approved', 'Rejected'] &&
+      (!('submissionFingerprint' in data) || (data.submissionFingerprint is string && data.submissionFingerprint.size() >= 6 && data.submissionFingerprint.size() <= 120)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
     }
 
     // 4. Collection Rules
@@ -198,6 +449,180 @@ service cloud.firestore {
       allow create: if isValidId(uid) && isAdmin() && isValidAdminUser(incoming()) && incoming().uid == uid && incoming().createdAt == request.time;
       allow update: if isValidId(uid) && isAdmin() && isValidAdminUser(incoming()) && incoming().uid == existing().uid && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    match /rooms/{roomId} {
+      allow get: if isValidId(roomId);
+      allow list: if true;
+
+      allow create: if isValidId(roomId) &&
+        isAdmin() &&
+        isValidRoom(incoming()) &&
+        incoming().id == roomId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(roomId) &&
+        isAdmin() &&
+        isValidRoom(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'categoryLabel',
+          'shortDescription',
+          'fullDescription',
+          'pricePerNight',
+          'originalPrice',
+          'currencySymbol',
+          'roomSize',
+          'bedType',
+          'maxGuests',
+          'bathroomInfo',
+          'acAvailability',
+          'smartTv',
+          'wifi',
+          'roomService',
+          'cardFacilities',
+          'otherFacilities',
+          'amenities',
+          'photos',
+          'isActive',
+          'availabilityStatus',
+          'totalUnits',
+          'sortOrder',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(roomId) && isAdmin();
+    }
+
+    match /gallery/{photoId} {
+      allow get: if isValidId(photoId);
+      allow list: if true;
+
+      allow create: if isValidId(photoId) &&
+        isAdmin() &&
+        isValidGalleryPhoto(incoming()) &&
+        incoming().id == photoId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(photoId) &&
+        isAdmin() &&
+        isValidGalleryPhoto(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'category',
+          'title',
+          'description',
+          'src',
+          'alt',
+          'sortOrder',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(photoId) && isAdmin();
+    }
+
+    match /services/{serviceId} {
+      allow get: if isValidId(serviceId);
+      allow list: if true;
+
+      allow create: if isValidId(serviceId) &&
+        isAdmin() &&
+        isValidService(incoming()) &&
+        incoming().id == serviceId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(serviceId) &&
+        isAdmin() &&
+        isValidService(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'description',
+          'iconKey',
+          'available',
+          'availabilityNote',
+          'customImageSrc',
+          'sortOrder',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(serviceId) && isAdmin();
+    }
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'hotel';
+      allow list: if false;
+
+      allow create: if isValidId(settingId) &&
+        settingId == 'hotel' &&
+        isAdmin() &&
+        isValidHotelSettings(incoming()) &&
+        incoming().id == settingId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(settingId) &&
+        settingId == 'hotel' &&
+        isAdmin() &&
+        isValidHotelSettings(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'hotelName',
+          'hotelLogoUrl',
+          'description',
+          'address',
+          'phone',
+          'whatsapp',
+          'email',
+          'googleMapsUrl',
+          'checkInTime',
+          'checkOutTime',
+          'socialLinks',
+          'catalogInitialized',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId) &&
+        (existing().status == 'Approved' || isAdmin());
+
+      allow list: if resource.data.status == 'Approved' || isAdmin();
+
+      allow create: if isValidId(reviewId) &&
+        isValidReview(incoming()) &&
+        incoming().id == reviewId &&
+        incoming().status == 'Pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(reviewId) &&
+        isAdmin() &&
+        isValidReview(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().roomId == existing().roomId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(reviewId) && isAdmin();
     }
 
     match /test/{docId} {

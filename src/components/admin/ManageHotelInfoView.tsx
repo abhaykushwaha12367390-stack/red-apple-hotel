@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, RotateCcw, Upload } from 'lucide-react';
+import { AlertCircle, Check, Loader2, RotateCcw, Upload } from 'lucide-react';
 import { useHotelStore } from '@/src/context/HotelStoreContext';
 import { readImageFileAsDataUrl } from '@/src/services/hotelApiService';
 import { HotelLogo } from '@/src/components/HotelLogo';
@@ -8,7 +8,11 @@ import type { HotelSettingsInfo } from '@/src/types/hotel';
 export function ManageHotelInfoView() {
   const { hotelInfo, updateHotelInfo } = useHotelStore();
   const [formState, setFormState] = useState<HotelSettingsInfo>(hotelInfo);
-  const [savedNotice, setSavedNotice] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   useEffect(() => {
     setFormState(hotelInfo);
@@ -24,26 +28,43 @@ export function ManageHotelInfoView() {
     event.target.value = '';
   };
 
-  const handleSubmit = (event: React.FormEvent) => {
+  const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    updateHotelInfo({
-      ...formState,
-      hotelName: formState.hotelName.trim() || 'RED APPLE HOTEL',
-      address: formState.address.trim(),
-      phone: formState.phone.trim(),
-      whatsapp: formState.whatsapp.trim(),
-      email: formState.email.trim(),
-      description: formState.description.trim(),
-      googleMapsUrl: formState.googleMapsUrl.trim(),
-      checkInTime: formState.checkInTime.trim() || '3:00 PM',
-      checkOutTime: formState.checkOutTime.trim() || '12:00 PM',
-      socialLinks: {
-        instagram: formState.socialLinks.instagram.trim(),
-        facebook: formState.socialLinks.facebook.trim(),
-        twitter: formState.socialLinks.twitter.trim(),
-      },
-    });
-    setSavedNotice(true);
+    setIsSaving(true);
+    setFeedback(null);
+    try {
+      const res = await updateHotelInfo({
+        ...formState,
+        hotelName: formState.hotelName.trim() || 'RED APPLE HOTEL',
+        address: formState.address.trim(),
+        phone: formState.phone.trim(),
+        whatsapp: formState.whatsapp.trim(),
+        email: formState.email.trim(),
+        description: formState.description.trim(),
+        googleMapsUrl: formState.googleMapsUrl.trim(),
+        checkInTime: formState.checkInTime.trim() || '3:00 PM',
+        checkOutTime: formState.checkOutTime.trim() || '12:00 PM',
+        socialLinks: {
+          instagram: formState.socialLinks.instagram.trim(),
+          facebook: formState.socialLinks.facebook.trim(),
+          twitter: formState.socialLinks.twitter.trim(),
+        },
+      });
+
+      if (res.ok) {
+        setFeedback({
+          type: 'success',
+          text: 'Hotel information saved to Cloud Firestore and synchronized with the public website.',
+        });
+      } else {
+        setFeedback({
+          type: 'error',
+          text: res.error || 'Failed to save hotel settings to Cloud Firestore.',
+        });
+      }
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -53,21 +74,27 @@ export function ManageHotelInfoView() {
           Hotel Information &amp; Brand Settings
         </h2>
         <p className="mt-0.5 text-xs text-slate-500">
-          Updates saved here immediately reflect across the public Navbar, Hero,
-          About Us, Contact Us, WhatsApp button, Booking forms, Google Maps, and
-          Footer.
+          Updates saved here persist to Cloud Firestore and reflect across the
+          public Navbar, Hero, About Us, Contact Us, WhatsApp button, Booking
+          forms, Google Maps, and Footer.
         </p>
       </div>
 
-      {savedNotice && (
+      {feedback && (
         <div
-          role="status"
-          className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-900"
+          role={feedback.type === 'error' ? 'alert' : 'status'}
+          className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-xs font-semibold ${
+            feedback.type === 'error'
+              ? 'border-red-200 bg-red-50 text-red-800'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+          }`}
         >
-          <Check className="h-4 w-4 text-emerald-700" />
-          <span>
-            Hotel information updated and synchronized with the public website.
-          </span>
+          {feedback.type === 'error' ? (
+            <AlertCircle className="h-4 w-4 text-red-600" />
+          ) : (
+            <Check className="h-4 w-4 text-emerald-700" />
+          )}
+          <span>{feedback.text}</span>
         </div>
       )}
 
@@ -393,9 +420,13 @@ export function ManageHotelInfoView() {
         <div className="flex justify-end border-t border-slate-100 pt-5">
           <button
             type="submit"
-            className="min-h-[44px] rounded-lg bg-[#0F172A] px-7 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 cursor-pointer"
+            disabled={isSaving}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#0F172A] px-7 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
           >
-            Save Hotel Information
+            {isSaving && <Loader2 className="h-4 w-4 animate-spin" />}
+            <span>
+              {isSaving ? 'Saving to Firestore...' : 'Save Hotel Information'}
+            </span>
           </button>
         </div>
       </form>

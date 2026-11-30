@@ -40,6 +40,7 @@ export interface RoomCategory {
   shortDescription: string;
   fullDescription: string;
   pricePerNight: number;
+  originalPrice?: number;
   currencySymbol: string;
   roomSize: string;
   bedType: string;
@@ -69,6 +70,7 @@ export const ROOMS_DATA: RoomCategory[] = [
     fullDescription:
       'Thoughtfully proportioned for solo travelers and couples, the Standard Room balances warm alabaster finishes with handcrafted walnut furniture. Tall courtyard windows draw soft natural light across a dedicated reading nook and an inviting queen-size bed dressed in crisp Egyptian cotton.',
     pricePerNight: 999,
+    originalPrice: 1999,
     currencySymbol: '₹',
     roomSize: '30 m² / 323 sq ft',
     bedType: '1 Queen Bed',
@@ -125,6 +127,7 @@ export const ROOMS_DATA: RoomCategory[] = [
     fullDescription:
       'Set on upper floors for tranquil garden and city views, the Deluxe Room welcomes guests with warm oak wall paneling, a sculpted leather armchair, and sliding glass doors opening onto a furnished private balcony.',
     pricePerNight: 999,
+    originalPrice: 1999,
     currencySymbol: '₹',
     roomSize: '42 m² / 452 sq ft',
     bedType: '1 King Bed',
@@ -176,6 +179,7 @@ export const ROOMS_DATA: RoomCategory[] = [
     fullDescription:
       'Positioned along our signature glass corners, the Super Deluxe Room pairs an elevated timber sleeping platform with an intimate bouclé seating salon and a spa-inspired bathroom anchored by a deep sculpted soaking tub.',
     pricePerNight: 999,
+    originalPrice: 1999,
     currencySymbol: '₹',
     roomSize: '56 m² / 603 sq ft',
     bedType: '1 Grand King Bed',
@@ -232,6 +236,7 @@ export const ROOMS_DATA: RoomCategory[] = [
     fullDescription:
       'Designed for extended stays and executive travel, the Executive Room features smoked-oak architectural millwork, a separate skyline work desk with ergonomic leather seating, and direct privileges to the private Executive Club Lounge.',
     pricePerNight: 999,
+    originalPrice: 1999,
     currencySymbol: '₹',
     roomSize: '62 m² / 667 sq ft',
     bedType: '1 Executive King Bed',
@@ -288,6 +293,7 @@ export const ROOMS_DATA: RoomCategory[] = [
     fullDescription:
       'Crafted so families never compromise on tranquility or space, the Family Room pairs a primary king bedroom and private twin sleeping alcove with a generous living and dining salon opening onto a sunlit balcony.',
     pricePerNight: 999,
+    originalPrice: 1999,
     currencySymbol: '₹',
     roomSize: '84 m² / 904 sq ft',
     bedType: '1 King Bed + Twin Alcove',
@@ -344,6 +350,7 @@ export const ROOMS_DATA: RoomCategory[] = [
     fullDescription:
       'Crowning the top floor of RED APPLE HOTEL, the Premium Suite delivers residential grandeur at its finest: a chandelier-lit living salon with black marble fireplace, a silk-draped master bedroom, a skyline soaking bath, and an exclusive rooftop terrace.',
     pricePerNight: 999,
+    originalPrice: 1999,
     currencySymbol: '₹',
     roomSize: '135 m² / 1,453 sq ft',
     bedType: '1 Bespoke Emperor King Bed',

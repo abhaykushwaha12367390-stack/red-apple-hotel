@@ -31,6 +31,7 @@ interface SubmittedBookingSummary {
   roomName: string;
   currencySymbol: string;
   pricePerNight: number;
+  originalPrice?: number;
   checkIn: string;
   checkOut: string;
   amountText: string;
@@ -251,6 +252,12 @@ export function BookingModal({
         roomName: activeRoom.name,
         currencySymbol: createdBooking.currencySymbol,
         pricePerNight: activeRoom.pricePerNight,
+        originalPrice:
+          typeof activeRoom.originalPrice === 'number'
+            ? activeRoom.originalPrice
+            : activeRoom.pricePerNight === 999
+            ? 1999
+            : undefined,
         checkIn: createdBooking.checkIn,
         checkOut: createdBooking.checkOut,
         amountText: `${createdBooking.currencySymbol}${createdBooking.estimatedAmount.toLocaleString(
@@ -354,12 +361,37 @@ export function BookingModal({
                     <dt className="text-white/55">Requested Room</dt>
                     <dd className="mt-0.5 font-medium text-white">
                       {submittedSummary.roomName} (
-                      <span className="text-white/55 line-through">
-                        {submittedSummary.currencySymbol}1,999
-                      </span>{' '}
-                      → {submittedSummary.currencySymbol}
-                      {submittedSummary.pricePerNight.toLocaleString('en-IN')}/night ·{' '}
-                      <span className="text-[#E2CFA4]">50% OFF</span>)
+                      {typeof submittedSummary.originalPrice === 'number' &&
+                        submittedSummary.originalPrice >
+                          submittedSummary.pricePerNight && (
+                          <>
+                            <span className="text-white/55 line-through">
+                              {submittedSummary.currencySymbol}
+                              {submittedSummary.originalPrice.toLocaleString('en-IN')}
+                            </span>{' '}
+                            →{' '}
+                          </>
+                        )}
+                      {submittedSummary.currencySymbol}
+                      {submittedSummary.pricePerNight.toLocaleString('en-IN')}/night
+                      {typeof submittedSummary.originalPrice === 'number' &&
+                        submittedSummary.originalPrice >
+                          submittedSummary.pricePerNight && (
+                          <>
+                            {' '}
+                            ·{' '}
+                            <span className="text-[#E2CFA4]">
+                              {Math.round(
+                                ((submittedSummary.originalPrice -
+                                  submittedSummary.pricePerNight) /
+                                  submittedSummary.originalPrice) *
+                                  100
+                              )}
+                              % OFF
+                            </span>
+                          </>
+                        )}
+                      )
                     </dd>
                   </div>
                   <div>
@@ -494,14 +526,29 @@ export function BookingModal({
                     onChange={(e) => setSelectedRoomId(e.target.value)}
                     className="mt-2 w-full rounded-lg border border-white/15 bg-[#0A0A0B] px-3.5 py-2.5 text-sm text-white focus:border-[#C9A96E] focus:outline-none"
                   >
-                    {availableRooms.map((room) => (
-                      <option key={room.id} value={room.id}>
-                        {room.name} ({room.currencySymbol}1,999 →{' '}
-                        {room.currencySymbol}
-                        {room.pricePerNight.toLocaleString('en-IN')} / night ·
-                        50% OFF)
-                      </option>
-                    ))}
+                    {availableRooms.map((room) => {
+                      const orig =
+                        typeof room.originalPrice === 'number'
+                          ? room.originalPrice
+                          : room.pricePerNight === 999
+                          ? 1999
+                          : 0;
+                      const hasDisc = orig > room.pricePerNight;
+                      const pct = hasDisc
+                        ? Math.round(((orig - room.pricePerNight) / orig) * 100)
+                        : 0;
+                      return (
+                        <option key={room.id} value={room.id}>
+                          {room.name} (
+                          {hasDisc
+                            ? `${room.currencySymbol}${orig.toLocaleString('en-IN')} → `
+                            : ''}
+                          {room.currencySymbol}
+                          {room.pricePerNight.toLocaleString('en-IN')} / night
+                          {hasDisc ? ` · ${pct}% OFF` : ''})
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
               </div>

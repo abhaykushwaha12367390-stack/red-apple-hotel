@@ -1,18 +1,21 @@
 import { useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
+  Cloud,
   Database,
   Download,
-  RotateCcw,
+  Loader2,
+  RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
 import { useHotelStore } from '@/src/context/HotelStoreContext';
-import { ConfirmActionModal } from '@/src/components/admin/ConfirmActionModal';
 
 export function AdminSettingsView() {
   const {
     adminSession,
     firebaseAdminEmail,
+    isFirebaseAdminConnected,
     hotelInfo,
     rooms,
     bookings,
@@ -21,12 +24,16 @@ export function AdminSettingsView() {
     enquiries,
     notificationConfig,
     refreshNotifications,
-    resetDemoStore,
+    syncCatalogNow,
+    signInAdminWithGoogle,
     logoutAdmin,
   } = useHotelStore();
 
-  const [resetModalOpen, setResetModalOpen] = useState(false);
-  const [feedback, setFeedback] = useState('');
+  const [isSyncingCatalog, setIsSyncingCatalog] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   const handleExportSnapshot = () => {
     const snapshot = {
@@ -49,7 +56,31 @@ export function AdminSettingsView() {
     }.json`;
     link.click();
     URL.revokeObjectURL(url);
-    setFeedback('Exported hotel catalog, bookings, and enquiry JSON snapshot.');
+    setFeedback({
+      type: 'success',
+      text: 'Exported hotel catalog, bookings, and enquiry JSON snapshot.',
+    });
+  };
+
+  const handleSyncCatalog = async () => {
+    setIsSyncingCatalog(true);
+    setFeedback(null);
+    try {
+      const res = await syncCatalogNow();
+      if (res.ok) {
+        setFeedback({
+          type: 'success',
+          text: 'All rooms, gallery photographs, services, and hotel settings are synced with Cloud Firestore.',
+        });
+      } else {
+        setFeedback({
+          type: 'error',
+          text: res.error || 'Could not sync catalog to Cloud Firestore.',
+        });
+      }
+    } finally {
+      setIsSyncingCatalog(false);
+    }
   };
 
   return (
@@ -60,14 +91,25 @@ export function AdminSettingsView() {
         </h2>
         <p className="mt-0.5 text-xs text-slate-500">
           Monitor automatic WhatsApp and Formspree booking notification
-          readiness, manage your active operator session, or export backups.
+          readiness, verify Cloud Firestore synchronization, or export backups.
         </p>
       </div>
 
       {feedback && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
-          <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-          <span>{feedback}</span>
+        <div
+          role="alert"
+          className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-xs font-medium ${
+            feedback.type === 'error'
+              ? 'border-red-200 bg-red-50 text-red-800'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+          }`}
+        >
+          {feedback.type === 'error' ? (
+            <AlertCircle className="h-4 w-4 text-red-600" />
+          ) : (
+            <CheckCircle2 className="h-4 w-4 text-emerald-700" />
+          )}
+          <span>{feedback.text}</span>
         </div>
       )}
 
@@ -79,8 +121,8 @@ export function AdminSettingsView() {
               Automatic Booking Notifications
             </h3>
             <p className="text-xs text-slate-500">
-              Triggered independently after each booking is saved to the
-              database. Sensitive guest IDs are never included.
+              Triggered independently after each booking is saved to Cloud
+              Firestore. Sensitive guest IDs are never included.
             </p>
           </div>
           <button
@@ -99,7 +141,9 @@ export function AdminSettingsView() {
             </p>
             <p className="text-slate-600 tabular-nums">
               Owner Target:{' '}
-              <strong>{notificationConfig?.ownerWhatsapp || '+91 88601 51690'}</strong>
+              <strong>
+                {notificationConfig?.ownerWhatsapp || '+91 88601 51690'}
+              </strong>
             </p>
             <p
               className={`font-semibold ${
@@ -169,22 +213,38 @@ export function AdminSettingsView() {
               </dd>
             </div>
             <div className="flex items-center justify-between">
-              <dt className="text-slate-500">Session Storage</dt>
+              <dt className="text-slate-500">Authentication Method</dt>
               <dd className="font-medium text-slate-800">
-                {adminSession?.rememberMe
-                  ? 'Persistent Browser Storage'
-                  : 'Current Tab Session Only'}
+                Firebase Google Owner Auth
               </dd>
             </div>
             <div className="flex items-center justify-between">
-              <dt className="text-slate-500">Authentication Mode</dt>
-              <dd className="font-medium text-amber-700">
-                Frontend Demonstration Mode (No Backend Server Connected)
+              <dt className="text-slate-500">Cloud Database Status</dt>
+              <dd
+                className={`font-semibold ${
+                  isFirebaseAdminConnected
+                    ? 'text-emerald-700'
+                    : 'text-amber-700'
+                }`}
+              >
+                {isFirebaseAdminConnected
+                  ? 'Firebase Auth + Cloud Firestore Connected'
+                  : 'Google Sign-In Required for Cloud Writes'}
               </dd>
             </div>
           </dl>
 
-          <div className="border-t border-slate-100 pt-4">
+          <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4">
+            {!isFirebaseAdminConnected && (
+              <button
+                type="button"
+                onClick={() => void signInAdminWithGoogle()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <Cloud className="h-3.5 w-3.5 text-[#C9A96E]" />
+                <span>Sign In with Google</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={logoutAdmin}
@@ -195,21 +255,20 @@ export function AdminSettingsView() {
           </div>
         </div>
 
-        {/* Data Controls & Part 6 Architecture */}
+        {/* Cloud Firestore Data & Backup */}
         <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
           <div className="flex items-center gap-2.5 border-b border-slate-100 pb-3">
             <Database className="h-5 w-5 text-[#8A6D3B]" />
             <h3 className="text-base font-semibold text-slate-900">
-              Data Backup &amp; Demonstration Reset
+              Cloud Firestore Sync &amp; Data Backup
             </h3>
           </div>
 
           <p className="text-xs leading-relaxed text-slate-600">
-            All admin mutations currently persist locally in browser storage via{' '}
-            <code className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-800">
-              hotelApiService
-            </code>
-            , structured for drop-in REST API integration in Part 6.
+            Rooms, nightly rates, gallery photographs, guest services, hotel
+            settings, customer bookings, and enquiries are synchronized in real
+            time with Firebase Cloud Firestore so public website visitors
+            immediately see your updates.
           </p>
 
           <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -224,29 +283,24 @@ export function AdminSettingsView() {
 
             <button
               type="button"
-              onClick={() => setResetModalOpen(true)}
-              className="inline-flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+              disabled={isSyncingCatalog}
+              onClick={() => void handleSyncCatalog()}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 disabled:opacity-60 cursor-pointer"
             >
-              <RotateCcw className="h-4 w-4" />
-              <span>Reset Demonstration Data</span>
+              {isSyncingCatalog ? (
+                <Loader2 className="h-4 w-4 animate-spin text-[#8A6D3B]" />
+              ) : (
+                <RefreshCw className="h-4 w-4 text-[#8A6D3B]" />
+              )}
+              <span>
+                {isSyncingCatalog
+                  ? 'Syncing Catalog...'
+                  : 'Sync Catalog to Firestore'}
+              </span>
             </button>
           </div>
         </div>
       </div>
-
-      <ConfirmActionModal
-        isOpen={resetModalOpen}
-        title="Reset Demonstration Data?"
-        description="This restores initial rooms, services, gallery images, hotel settings, and sample bookings/enquiries. Any custom uploads or test submissions stored locally will be cleared."
-        confirmLabel="Reset Data"
-        destructive={false}
-        onCancel={() => setResetModalOpen(false)}
-        onConfirm={() => {
-          resetDemoStore();
-          setResetModalOpen(false);
-          setFeedback('Restored default hotel and demonstration records.');
-        }}
-      />
     </div>
   );
 }

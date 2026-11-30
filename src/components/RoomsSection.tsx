@@ -5,19 +5,29 @@ import { RoomCard } from '@/src/components/RoomCard';
 import { RoomLightboxModal } from '@/src/components/RoomLightboxModal';
 import { RoomDetailsModal } from '@/src/components/RoomDetailsModal';
 import { RoomContactModal } from '@/src/components/RoomContactModal';
+import { RoomReviewsModal } from '@/src/components/RoomReviewsModal';
+import {
+  DEMO_PREVIEW_RATINGS_ENABLED,
+  DEV_SAMPLE_ROOM_RATINGS,
+} from '@/src/config/roomRatingsPreview';
+import type { RoomRatingSummary } from '@/src/types/hotel';
 
 interface RoomsSectionProps {
   onBookRoom: (room: RoomCategory) => void;
 }
 
 export function RoomsSection({ onBookRoom }: RoomsSectionProps) {
-  const { activePublicRooms } = useHotelStore();
+  const { activePublicRooms, roomRatingsMap } = useHotelStore();
   const [lightboxState, setLightboxState] = useState<{
     room: RoomCategory;
     photoIndex: number;
   } | null>(null);
   const [detailsRoom, setDetailsRoom] = useState<RoomCategory | null>(null);
   const [contactRoom, setContactRoom] = useState<RoomCategory | null>(null);
+  const [reviewsModalState, setReviewsModalState] = useState<{
+    room: RoomCategory;
+    mode: 'read' | 'write';
+  } | null>(null);
 
   return (
     <section
@@ -55,18 +65,44 @@ export function RoomsSection({ onBookRoom }: RoomsSectionProps) {
           </div>
         ) : (
           <div className="mt-14 grid grid-cols-1 gap-8 md:grid-cols-2 lg:grid-cols-3">
-            {activePublicRooms.map((room) => (
-              <RoomCard
-                key={room.id}
-                room={room}
-                onOpenLightbox={(selectedRoom, photoIndex) =>
-                  setLightboxState({ room: selectedRoom, photoIndex })
+            {activePublicRooms.map((room) => {
+              const liveSummary = roomRatingsMap[room.id];
+              let cardRatingSummary: RoomRatingSummary | undefined = liveSummary;
+
+              if (
+                import.meta.env.DEV &&
+                DEMO_PREVIEW_RATINGS_ENABLED &&
+                (!liveSummary || liveSummary.totalReviews === 0)
+              ) {
+                const sample = DEV_SAMPLE_ROOM_RATINGS[room.id];
+                if (sample) {
+                  cardRatingSummary = {
+                    roomId: room.id,
+                    averageRating: sample.averageRating,
+                    totalReviews: sample.totalReviews,
+                    approvedReviews: [],
+                    isSamplePreview: true,
+                  };
                 }
-                onViewDetails={(selectedRoom) => setDetailsRoom(selectedRoom)}
-                onBookRoom={(selectedRoom) => onBookRoom(selectedRoom)}
-                onContactRoom={(selectedRoom) => setContactRoom(selectedRoom)}
-              />
-            ))}
+              }
+
+              return (
+                <RoomCard
+                  key={room.id}
+                  room={room}
+                  ratingSummary={cardRatingSummary}
+                  onOpenLightbox={(selectedRoom, photoIndex) =>
+                    setLightboxState({ room: selectedRoom, photoIndex })
+                  }
+                  onViewDetails={(selectedRoom) => setDetailsRoom(selectedRoom)}
+                  onBookRoom={(selectedRoom) => onBookRoom(selectedRoom)}
+                  onContactRoom={(selectedRoom) => setContactRoom(selectedRoom)}
+                  onOpenReviews={(selectedRoom, mode) =>
+                    setReviewsModalState({ room: selectedRoom, mode })
+                  }
+                />
+              );
+            })}
           </div>
         )}
       </div>
@@ -93,6 +129,12 @@ export function RoomsSection({ onBookRoom }: RoomsSectionProps) {
         room={lightboxState?.room ?? null}
         initialIndex={lightboxState?.photoIndex ?? 0}
         onClose={() => setLightboxState(null)}
+      />
+
+      <RoomReviewsModal
+        room={reviewsModalState?.room ?? null}
+        initialMode={reviewsModalState?.mode ?? 'read'}
+        onClose={() => setReviewsModalState(null)}
       />
     </section>
   );
