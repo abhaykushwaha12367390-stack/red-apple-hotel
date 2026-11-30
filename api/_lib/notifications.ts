@@ -587,13 +587,16 @@ export function validateBookingPayload(
       ? sanitizeSingleLine(body.checkOut, 30)
       : '';
 
+  const cleanPhoneDigits = customerPhone.replace(/[^\d+]/g, '');
+
   if (
     !bookingId ||
-    !customerName ||
-    !customerPhone ||
+    customerName.length < 2 ||
+    cleanPhoneDigits.length < 7 ||
     !roomName ||
     !checkIn ||
-    !checkOut
+    !checkOut ||
+    checkOut <= checkIn
   ) {
     return null;
   }
@@ -797,8 +800,11 @@ export function sendJsonResponse(
   data: unknown
 ): void {
   if (typeof res.status === 'function' && typeof res.json === 'function') {
-    res.status(statusCode).json(data);
-    return;
+    const statusRes = res.status(statusCode);
+    if (typeof statusRes?.json === 'function') {
+      statusRes.json(data);
+      return;
+    }
   }
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');

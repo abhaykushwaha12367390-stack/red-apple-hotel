@@ -99,26 +99,26 @@ export function RoomCard({
           </div>
 
           {/* Guest Star Rating Summary */}
-          <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[#111113]">
             {totalReviews > 0 ? (
               <>
-                <StarRatingRow rating={averageRating} size="sm" />
-                <span className="text-[13px] font-bold tracking-tight text-[#111113] tabular-nums">
+                <StarRatingRow rating={averageRating} size="sm" className="shrink-0" />
+                <span className="shrink-0 text-[13px] font-bold leading-snug tracking-tight text-[#111113] tabular-nums">
                   {averageRating.toFixed(1)}/5
                 </span>
-                <span className="text-xs font-medium text-[#5C5C63] tabular-nums">
+                <span className="shrink-0 text-xs font-medium leading-snug text-[#4E4E55] tabular-nums">
                   ({totalReviews}{' '}
                   {totalReviews === 1 ? 'Review' : 'Reviews'})
                 </span>
-                {import.meta.env.DEV && isSamplePreview ? (
+                {isSamplePreview ? (
                   <>
-                    <span className="text-[11px] font-medium text-[#64646C]">
+                    <span className="shrink-0 text-[11px] font-medium leading-snug text-[#5C5C63] whitespace-nowrap">
                       · Sample Data
                     </span>
                     <button
                       type="button"
                       onClick={() => onOpenReviews?.(room, 'write')}
-                      className="text-xs font-medium text-[#8A6D3B] underline decoration-[#D4AF65]/70 underline-offset-4 transition-colors hover:text-[#111113] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8A6D3B] cursor-pointer"
+                      className="shrink-0 text-xs font-medium leading-snug text-[#8A6D3B] underline decoration-[#D4AF65]/70 underline-offset-4 transition-colors hover:text-[#111113] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8A6D3B] cursor-pointer"
                     >
                       Write Review
                     </button>
@@ -127,7 +127,7 @@ export function RoomCard({
                   <button
                     type="button"
                     onClick={() => onOpenReviews?.(room, 'read')}
-                    className="text-xs font-medium text-[#8A6D3B] underline decoration-[#D4AF65]/70 underline-offset-4 transition-colors hover:text-[#111113] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8A6D3B] cursor-pointer"
+                    className="shrink-0 text-xs font-medium leading-snug text-[#8A6D3B] underline decoration-[#D4AF65]/70 underline-offset-4 transition-colors hover:text-[#111113] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8A6D3B] cursor-pointer"
                   >
                     Read Reviews
                   </button>
@@ -135,11 +135,11 @@ export function RoomCard({
               </>
             ) : (
               <>
-                <StarRatingRow rating={0} size="sm" />
+                <StarRatingRow rating={0} size="sm" className="shrink-0" />
                 <button
                   type="button"
                   onClick={() => onOpenReviews?.(room, 'write')}
-                  className="text-left text-xs font-medium text-[#8A6D3B] transition-colors hover:text-[#111113] hover:underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8A6D3B] cursor-pointer"
+                  className="text-left text-xs font-medium leading-snug text-[#8A6D3B] transition-colors hover:text-[#111113] hover:underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8A6D3B] cursor-pointer"
                 >
                   Be the First to Review
                 </button>

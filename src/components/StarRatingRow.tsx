@@ -27,13 +27,14 @@ export function StarRatingRow({
   size = 'md',
   className = '',
 }: StarRatingRowProps) {
-  const baseId = useId();
+  const rawId = useId();
+  const safeBaseId = rawId.replace(/[^a-zA-Z0-9_-]/g, '') || 'star';
   const clamped = Math.max(0, Math.min(maxStars, rating));
   const pixelSize = SIZE_MAP[size];
 
   return (
     <span
-      className={`inline-flex items-center gap-0.5 ${className}`}
+      className={`inline-flex shrink-0 items-center gap-0.5 ${className}`}
       role="img"
       aria-label={`${clamped.toFixed(1)} out of ${maxStars} stars`}
     >
@@ -45,7 +46,7 @@ export function StarRatingRow({
             : fillRatio >= 1
             ? 24
             : Number((GLYPH_LEFT_X + GLYPH_WIDTH * fillRatio).toFixed(2));
-        const clipId = `${baseId}-star-${idx}`;
+        const clipId = `${safeBaseId}-star-${idx}`;
 
         return (
           <svg

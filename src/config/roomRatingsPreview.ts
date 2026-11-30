@@ -1,12 +1,12 @@
 /**
- * Configurable development-only sample ratings and review counts for previewing
- * the star-rating UI across all six room categories.
+ * Configurable sample ratings and review counts displayed when a room has zero
+ * verified guest reviews in Cloud Firestore.
  *
  * IMPORTANT:
- * - Strictly gated by `import.meta.env.DEV` so production builds (`vite build`)
- *   never include or display sample ratings.
- * - Never mixed with genuine Cloud Firestore reviews: if a room has 1 or more
- *   approved Firestore reviews, live Firestore data always takes precedence.
+ * - Always clearly labeled "Sample Data" in the UI whenever shown so sample
+ *   ratings are never misrepresented as verified customer feedback.
+ * - Never mixed with genuine Cloud Firestore reviews: as soon as a room has
+ *   1 or more approved Firestore reviews, live Firestore data replaces this.
  */
 
 export interface DevPreviewRoomRating {
@@ -15,7 +15,7 @@ export interface DevPreviewRoomRating {
 }
 
 export const DEMO_PREVIEW_RATINGS_ENABLED: boolean =
-  import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_RATINGS !== 'false';
+  import.meta.env.VITE_ENABLE_DEMO_RATINGS !== 'false';
 
 export const DEV_SAMPLE_ROOM_RATINGS: Record<string, DevPreviewRoomRating> = {
   'standard-room': {
@@ -43,3 +43,15 @@ export const DEV_SAMPLE_ROOM_RATINGS: Record<string, DevPreviewRoomRating> = {
     totalReviews: 54,
   },
 };
+
+export function getSampleRoomRating(
+  roomId: string,
+  roomName?: string
+): DevPreviewRoomRating | undefined {
+  if (DEV_SAMPLE_ROOM_RATINGS[roomId]) {
+    return DEV_SAMPLE_ROOM_RATINGS[roomId];
+  }
+  if (!roomName) return undefined;
+  const slug = roomName.trim().toLowerCase().replace(/\s+/g, '-');
+  return DEV_SAMPLE_ROOM_RATINGS[slug];
+}

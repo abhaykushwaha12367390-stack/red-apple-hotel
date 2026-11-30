@@ -8,7 +8,7 @@ import { RoomContactModal } from '@/src/components/RoomContactModal';
 import { RoomReviewsModal } from '@/src/components/RoomReviewsModal';
 import {
   DEMO_PREVIEW_RATINGS_ENABLED,
-  DEV_SAMPLE_ROOM_RATINGS,
+  getSampleRoomRating,
 } from '@/src/config/roomRatingsPreview';
 import type { RoomRatingSummary } from '@/src/types/hotel';
 
@@ -70,11 +70,10 @@ export function RoomsSection({ onBookRoom }: RoomsSectionProps) {
               let cardRatingSummary: RoomRatingSummary | undefined = liveSummary;
 
               if (
-                import.meta.env.DEV &&
                 DEMO_PREVIEW_RATINGS_ENABLED &&
                 (!liveSummary || liveSummary.totalReviews === 0)
               ) {
-                const sample = DEV_SAMPLE_ROOM_RATINGS[room.id];
+                const sample = getSampleRoomRating(room.id, room.name);
                 if (sample) {
                   cardRatingSummary = {
                     roomId: room.id,

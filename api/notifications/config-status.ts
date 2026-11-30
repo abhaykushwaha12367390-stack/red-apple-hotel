@@ -3,7 +3,7 @@ import {
   sendJsonResponse,
   type VercelLikeRequest,
   type VercelLikeResponse,
-} from '../_lib/notifications';
+} from '../_lib/notifications.js';
 
 export default function handler(
   req: VercelLikeRequest,
@@ -22,5 +22,15 @@ export default function handler(
     return;
   }
 
-  sendJsonResponse(res, 200, getNotificationConfigStatus());
+  try {
+    sendJsonResponse(res, 200, getNotificationConfigStatus());
+  } catch (err) {
+    console.error('[NotificationConfigStatus] Unhandled handler error:', err);
+    sendJsonResponse(res, 500, {
+      error:
+        err instanceof Error && err.message
+          ? err.message
+          : 'Failed to inspect notification configuration status.',
+    });
+  }
 }
