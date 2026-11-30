@@ -8,7 +8,13 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+} from 'firebase/auth';
 import { ROOMS_DATA } from '@/src/data/roomsData';
 import {
   GALLERY_PHOTOS,
@@ -33,6 +39,7 @@ import {
   deleteReviewFromFirestore,
   deleteRoomFromFirestore,
   deleteServiceFromFirestore,
+  formatFirebaseAuthError,
   formatFriendlyFirestoreError,
   googleAuthProvider,
   saveBookingToFirestore,
@@ -388,6 +395,13 @@ interface HotelStoreContextValue {
   firebaseAdminEmail: string | null;
   isFirebaseAdminConnected: boolean;
   firestoreConnected: boolean | null;
+  signInAdminWithEmail: (
+    email: string,
+    password: string
+  ) => Promise<{ success: boolean; error?: string }>;
+  sendAdminPasswordReset: (
+    email: string
+  ) => Promise<{ success: boolean; error?: string }>;
   signInAdminWithGoogle: () => Promise<{ success: boolean; error?: string }>;
   logoutAdmin: () => void;
 
@@ -708,13 +722,16 @@ export function HotelStoreProvider({ children }: { children: ReactNode }) {
         }
 
         const userEmail = user.email || '';
+        const usesGoogleProvider = user.providerData.some(
+          (provider) => provider.providerId === 'google.com'
+        );
         setAuthError(null);
         setFirebaseAdminEmail(userEmail);
         setAdminSession({
           email: userEmail,
           role: 'Hotel Owner',
           loggedInAt: new Date().toISOString(),
-          authMode: 'firebase-google',
+          authMode: usesGoogleProvider ? 'firebase-google' : 'firebase-email',
         });
         setAuthLoading(false);
         setAdminSyncLoading(true);
@@ -796,6 +813,72 @@ export function HotelStoreProvider({ children }: { children: ReactNode }) {
     return null;
   }, [firebaseAdminEmail]);
 
+  const signInAdminWithEmail = useCallback(
+    async (email: string, password: string) => {
+      setAuthError(null);
+      const trimmedEmail = email.trim();
+      if (!trimmedEmail || !password) {
+        const msg = 'Please enter both your Email Address and Password.';
+        setAuthError(msg);
+        return { success: false, error: msg };
+      }
+
+      try {
+        const cred = await signInWithEmailAndPassword(
+          auth,
+          trimmedEmail,
+          password
+        );
+        const authCheck = await verifyOwnerAuthorization(cred.user);
+        if (!authCheck.authorized) {
+          await signOut(auth).catch(() => {});
+          const denyMsg =
+            authCheck.error ||
+            'Only the authorized hotel owner account can sign in.';
+          setAuthError(denyMsg);
+          return { success: false, error: denyMsg };
+        }
+
+        const userEmail = cred.user.email || trimmedEmail;
+        setFirebaseAdminEmail(userEmail);
+        setAdminSession({
+          email: userEmail,
+          role: 'Hotel Owner',
+          loggedInAt: new Date().toISOString(),
+          authMode: 'firebase-email',
+        });
+        setSyncError(null);
+        setAuthError(null);
+        return { success: true };
+      } catch (err) {
+        const msg = formatFirebaseAuthError(err);
+        setAuthError(msg);
+        return { success: false, error: msg };
+      }
+    },
+    []
+  );
+
+  const sendAdminPasswordReset = useCallback(async (email: string) => {
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      return {
+        success: false,
+        error: 'Please enter a valid Email Address first to receive a password reset link.',
+      };
+    }
+
+    try {
+      await sendPasswordResetEmail(auth, trimmedEmail);
+      return { success: true };
+    } catch (err) {
+      return {
+        success: false,
+        error: formatFirebaseAuthError(err),
+      };
+    }
+  }, []);
+
   const signInAdminWithGoogle = useCallback(async () => {
     setAuthError(null);
     try {
@@ -822,10 +905,7 @@ export function HotelStoreProvider({ children }: { children: ReactNode }) {
       setAuthError(null);
       return { success: true };
     } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Google Sign-In was cancelled or failed.';
+      const msg = formatFirebaseAuthError(err);
       setAuthError(msg);
       return { success: false, error: msg };
     }
@@ -1666,6 +1746,8 @@ export function HotelStoreProvider({ children }: { children: ReactNode }) {
     firebaseAdminEmail,
     isFirebaseAdminConnected: Boolean(firebaseAdminEmail),
     firestoreConnected,
+    signInAdminWithEmail,
+    sendAdminPasswordReset,
     signInAdminWithGoogle,
     logoutAdmin,
     catalogLoading,

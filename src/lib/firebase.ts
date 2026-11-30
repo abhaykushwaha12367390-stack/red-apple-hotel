@@ -114,13 +114,62 @@ export function formatFriendlyFirestoreError(err: unknown): string {
 
 export const AUTHORIZED_OWNER_EMAIL = 'abhaykushwaha12367390@gmail.com';
 
+export function formatFirebaseAuthError(error: unknown): string {
+  const code =
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    typeof (error as { code?: unknown }).code === 'string'
+      ? (error as { code: string }).code
+      : '';
+  const rawMessage = error instanceof Error ? error.message : String(error || '');
+  const host =
+    typeof window !== 'undefined' && window.location?.hostname
+      ? window.location.hostname
+      : 'this domain';
+
+  if (
+    code === 'auth/unauthorized-domain' ||
+    rawMessage.includes('auth/unauthorized-domain')
+  ) {
+    return `Domain "${host}" is not yet authorized in Firebase Authentication. Add "redapplehotel.in" and "www.redapplehotel.in" under Firebase Console → Authentication → Settings → Authorized domains (Project: ${firebaseConfig.projectId}).`;
+  }
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found' ||
+    code === 'auth/invalid-email'
+  ) {
+    return 'Invalid email address or password. Please verify your credentials and try again.';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Email/Password sign-in is not enabled in Firebase Authentication. Enable the Email/Password provider in Firebase Console → Authentication → Sign-in method.';
+  }
+  if (code === 'auth/user-disabled') {
+    return 'This Firebase user account has been disabled.';
+  }
+  if (code === 'auth/too-many-requests') {
+    return 'Too many unsuccessful attempts. Please wait a few minutes or use Forgot Password.';
+  }
+  if (code === 'auth/popup-closed-by-user') {
+    return 'Google Sign-In popup was closed before completing authentication.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Google Sign-In popup was blocked by your browser. Allow pop-ups or sign in using Email & Password above.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Network error while contacting Firebase Authentication. Please check your internet connection and try again.';
+  }
+  return rawMessage || 'Authentication failed. Please try again.';
+}
+
 export async function verifyOwnerAuthorization(
   user: User | null
 ): Promise<{ authorized: boolean; error?: string }> {
   if (!user || !user.email) {
     return {
       authorized: false,
-      error: 'Please sign in with an authorized Google owner account.',
+      error: 'Please sign in with the authorized hotel owner account.',
     };
   }
 
@@ -136,6 +185,13 @@ export async function verifyOwnerAuthorization(
     }
   } catch {
     // Non-owner reads against admins/{uid} are denied if document does not exist or rules restrict access
+  }
+
+  if (normalizedEmail === AUTHORIZED_OWNER_EMAIL && !user.emailVerified) {
+    return {
+      authorized: false,
+      error: `Owner email ${user.email} is not yet marked verified in Firebase Authentication. Verify this email address or sign in with Google to satisfy Firestore security rules.`,
+    };
   }
 
   return {

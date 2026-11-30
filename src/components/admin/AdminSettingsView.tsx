@@ -215,7 +215,9 @@ export function AdminSettingsView() {
             <div className="flex items-center justify-between">
               <dt className="text-slate-500">Authentication Method</dt>
               <dd className="font-medium text-slate-800">
-                Firebase Google Owner Auth
+                {adminSession?.authMode === 'firebase-email'
+                  ? 'Firebase Email & Password Auth'
+                  : 'Firebase Google Owner Auth'}
               </dd>
             </div>
             <div className="flex items-center justify-between">

@@ -151,7 +151,7 @@ export interface AdminSession {
   email: string;
   role: 'Hotel Owner';
   loggedInAt: string;
-  authMode: 'firebase-google';
+  authMode: 'firebase-google' | 'firebase-email';
 }
 
 export type AdminPhotoUpload = RoomPhoto;
