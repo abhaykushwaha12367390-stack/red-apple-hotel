@@ -1,4 +1,4 @@
-import { initializeApp } from 'firebase/app';
+import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, type User } from 'firebase/auth';
 import {
   collection,
@@ -8,6 +8,7 @@ import {
   getDocFromServer,
   getDocs,
   getFirestore,
+  initializeFirestore,
   onSnapshot,
   orderBy,
   query,
@@ -35,9 +36,27 @@ import type {
 } from '@/src/types/hotel';
 import type { ServiceIconKey } from '@/src/data/hotelSectionsData';
 
-const app = initializeApp(firebaseConfig);
+const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+function createFirestoreInstance() {
+  if (typeof window !== 'undefined') {
+    try {
+      return initializeFirestore(
+        app,
+        {
+          experimentalForceLongPolling: true,
+          experimentalLongPollingOptions: { timeoutSeconds: 20 },
+        },
+        firebaseConfig.firestoreDatabaseId
+      );
+    } catch {
+      return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    }
+  }
+  return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+}
+
+export const db = createFirestoreInstance();
 export const auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();
 
@@ -200,30 +219,78 @@ export async function verifyOwnerAuthorization(
   };
 }
 
+let inFlightConnectionCheck: Promise<{
+  connected: boolean;
+  error?: string;
+}> | null = null;
+
 export async function checkFirestoreConnection(): Promise<{
   connected: boolean;
   error?: string;
 }> {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-    return { connected: true };
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    if (msg.toLowerCase().includes('the client is offline')) {
+  if (inFlightConnectionCheck) {
+    return inFlightConnectionCheck;
+  }
+
+  inFlightConnectionCheck = (async () => {
+    const hasRequiredConfig = Boolean(
+      firebaseConfig.apiKey &&
+        firebaseConfig.projectId &&
+        firebaseConfig.firestoreDatabaseId
+    );
+    if (!hasRequiredConfig) {
       console.error('Please check your Firebase configuration.');
       return {
         connected: false,
-        error: 'Cloud Firestore is offline or unreachable. Check network connection and Firebase configuration.',
+        error: 'Missing required Firebase project or Firestore database configuration.',
       };
     }
+
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        await getDocFromServer(doc(db, 'test', 'connection'));
+        return { connected: true };
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        const isOfflineError =
+          msg.toLowerCase().includes('the client is offline') ||
+          msg.toLowerCase().includes('unavailable') ||
+          msg.toLowerCase().includes('could not reach');
+
+        if (isOfflineError && attempt === 1) {
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+          continue;
+        }
+
+        if (isOfflineError) {
+          console.warn(
+            'Cloud Firestore backend could not be reached yet; retrying via live listeners:',
+            msg
+          );
+          return {
+            connected: false,
+            error:
+              'Cloud Firestore is temporarily unreachable. Check your internet connection—changes will sync once online.',
+          };
+        }
+
+        return {
+          connected: false,
+          error: formatFriendlyFirestoreError(error),
+        };
+      }
+    }
+
     return {
       connected: false,
-      error: formatFriendlyFirestoreError(error),
+      error: 'Cloud Firestore connection check timed out.',
     };
-  }
-}
+  })().finally(() => {
+    inFlightConnectionCheck = null;
+  });
 
-void checkFirestoreConnection();
+  return inFlightConnectionCheck;
+}
 
 /**
  * Persist a sanitized booking request to Cloud Firestore (Bookings collection).
